@@ -68,7 +68,8 @@ enum AudioProcesses {
         return ids.compactMap { id in
             guard let pid: pid_t = try? readValue(id, kAudioProcessPropertyPID, default: pid_t(0)) else { return nil }
             let running: UInt32 = (try? readValue(id, kAudioProcessPropertyIsRunningInput, default: UInt32(0))) ?? 0
-            let bundle = readString(id, kAudioProcessPropertyBundleID).flatMap { $0.isEmpty ? nil : $0 } ?? processName(pid)
+            let bundle = bundleID(reported: readString(id, kAudioProcessPropertyBundleID), path: executablePath(pid))
+                ?? "pid\(pid)"
             return AudioProcessInfo(objectID: id, pid: pid, bundleID: bundle, isRunningInput: running != 0)
         }
     }
@@ -96,11 +97,18 @@ enum AudioProcesses {
 
     static let ownBundleID = Bundle.main.bundleIdentifier ?? "com.dreamx.murmur"
 
-    static func processName(_ pid: pid_t) -> String {
+    /// The reported bundle ID, else the executable's file name. The Claude Code CLI is
+    /// installed as `…/claude/versions/<version>`, so it showed up under a name like "2.1.309"
+    /// that changes with every version; report it under its real ID instead.
+    static func bundleID(reported: String?, path: String?) -> String? {
+        if let path, path.contains("/claude/versions/") { return "com.anthropic.claude-code" }
+        if let reported, !reported.isEmpty { return reported }
+        return path.map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+
+    static func executablePath(_ pid: pid_t) -> String? {
         var buf = [CChar](repeating: 0, count: 4096)
-        return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0
-            ? URL(fileURLWithPath: String(cString: buf)).lastPathComponent
-            : "pid\(pid)"
+        return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : nil
     }
 }
 

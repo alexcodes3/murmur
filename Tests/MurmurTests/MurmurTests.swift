@@ -678,3 +678,14 @@ final class SummaryLanguageTests: XCTestCase {
         XCTAssertFalse(Summarizer.isMostlyRussian("# Meeting\n\n**Me** [00:01]: Hello, how are you?"))
     }
 }
+
+final class AudioProcessesTests: XCTestCase {
+    func testBundleIDResolution() {
+        let claude = "/Users/me/.local/share/claude/versions/2.1.309"
+        XCTAssertEqual(AudioProcesses.bundleID(reported: nil, path: claude), "com.anthropic.claude-code")
+        XCTAssertEqual(AudioProcesses.bundleID(reported: "2.1.309", path: claude), "com.anthropic.claude-code")
+        XCTAssertEqual(AudioProcesses.bundleID(reported: "us.zoom.xos", path: "/Applications/zoom.us"), "us.zoom.xos")
+        XCTAssertEqual(AudioProcesses.bundleID(reported: "", path: "/opt/homebrew/bin/rec"), "rec")
+        XCTAssertNil(AudioProcesses.bundleID(reported: nil, path: nil))
+    }
+}
