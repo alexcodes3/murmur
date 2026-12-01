@@ -84,7 +84,7 @@ Other commands: `make test`, `make uninstall`. Logs: `tail -f ~/Library/Logs/Mur
 
 From the menu you can start or stop recording, toggle auto-recording, open the recordings folder, and browse recent recordings. For each recording you can open the notes or the transcript, rebuild the notes, reveal it in Finder, or transcribe it again.
 
-**Settings:** recordings folder, hotkey, start and stop delays, minimum duration (shorter recordings are discarded), ignored apps (bundle IDs), sounds, auto-transcription, engine (whisper.cpp / Handy), model, language, meeting notes agent and model, launch at login.
+**Settings:** recordings folder, hotkey, start and stop delays, minimum duration (shorter recordings are discarded), ignored apps (bundle IDs), sounds, stop manual recordings with the call (off by default), auto-transcription, engine (whisper.cpp / Handy), model, language, meeting notes agent and model, launch at login.
 
 ## CLI
 

@@ -155,6 +155,34 @@ final class AutoStopTrackerTests: XCTestCase {
         XCTAssertTrue(tracker.shouldStop(micBusy: false, now: t0 + 291, delay: 150))
     }
 
+    /// Manual recording started with the mic free (⌃⌥R before a call, or right after one ended):
+    /// it must not stop on its own until a call actually takes the mic, then ends with that call.
+    func testUnarmedTrackerWaitsForTheCallThenEndsWithIt() {
+        var tracker = AutoStopTracker(armed: false)
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0, delay: 60))
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 600, delay: 60))  // offline: keeps going
+        XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0 + 700, delay: 60))   // joined a call
+        XCTAssertTrue(tracker.armed)
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 2000, delay: 60))
+        XCTAssertTrue(tracker.shouldStop(micBusy: false, now: t0 + 2060, delay: 60))
+    }
+
+    /// Offline meeting: a browser grabs the mic for a second (device check). That must not arm the
+    /// auto-stop; only a hold of `armAfter` seconds in a row does.
+    func testBriefMicGrabDoesNotArmManualRecording() {
+        var tracker = AutoStopTracker(armed: false)
+        XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0, delay: 60, armAfter: 3))
+        XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0 + 1, delay: 60, armAfter: 3))
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 2, delay: 60, armAfter: 3))
+        XCTAssertFalse(tracker.armed)
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 500, delay: 60, armAfter: 3))
+        XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0 + 600, delay: 60, armAfter: 3))
+        XCTAssertFalse(tracker.armed, "the earlier grab doesn't count towards this hold")
+        XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0 + 603, delay: 60, armAfter: 3))
+        XCTAssertTrue(tracker.armed)
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 1000, delay: 60, armAfter: 3))
+        XCTAssertTrue(tracker.shouldStop(micBusy: false, now: t0 + 1060, delay: 60, armAfter: 3))
+    }
 }
 
 final class StallDetectorTests: XCTestCase {
@@ -556,7 +584,7 @@ final class RestartHandoffTests: XCTestCase {
         h.transcribe = ["/r/a", "/r/b"]
         h.summarize = ["/r/c"]
         h.pauseSince = 990
-        h.manual = true
+        h.manual = ManualResume(armed: true)
         h.suppressAuto = true
         h.continues = true
         h.restarts = [700, 1000]

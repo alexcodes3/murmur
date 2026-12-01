@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 notes.append("\(handoff.summarize.count) to summarize" + (fresh ? "" : " (dropped: too late)"))
             }
             if handoff.pauseSince != nil { notes.append("pause carried over") }
-            if handoff.manual && fresh { notes.append("manual recording goes on") }
+            if handoff.manual != nil && fresh { notes.append("manual recording goes on") }
             if handoff.suppressAuto { notes.append("this call stays unrecorded") }
             log("restarted because the mic got stuck: " + notes.joined(separator: ", "))
             stuckRestarts = handoff.restarts
@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if fresh {
                 for path in handoff.summarize { transcriber.enqueue(URL(fileURLWithPath: path), .summarize) }
             }
-            recorder.restoreAfterRestart(pauseSince: handoff.pauseSince, manual: fresh && handoff.manual,
+            recorder.restoreAfterRestart(pauseSince: handoff.pauseSince, manual: fresh ? handoff.manual : nil,
                                          suppressAuto: handoff.suppressAuto, continues: handoff.continues && fresh)
         }
         recorder.startMonitoring()
@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         transcriber.cancelAll()
     }
 
-    private func restartForStuckMic(manual: Bool, continues: Bool) {
+    private func restartForStuckMic(manual: ManualResume?, continues: Bool) {
         guard !terminating else { return }
         let now = hostNow()
         // Counted before trying: if the restart fails, the next stuck mic is not cut again and again.
