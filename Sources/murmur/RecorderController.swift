@@ -23,6 +23,8 @@ final class RecorderController: ObservableObject {
     /// Between willSleep and didWake: auto recording must not start (apps may still hold the mic).
     private var sleeping = false
     private var presses = PressFilter()
+    private var pausePresses = PressFilter()
+    private var pauseCarry: PauseCarry?
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -40,8 +42,24 @@ final class RecorderController: ObservableObject {
         tick()
     }
 
+    var isPaused: Bool { session?.isPaused ?? false }
+
+    /// Pause: audio is not written (and so not transcribed) until resumed. The call still ends the recording.
+    /// Without `target` the state is toggled (hotkey); a menu click carries the state it was showing.
+    func togglePause(source: ToggleSource, to target: Bool? = nil) {
+        guard let session else { return }
+        let value = target ?? !session.isPaused
+        // A press that only leads to a pause is always taken: losing it would record what must not be recorded.
+        guard value != session.isPaused, value || accepts(source, "pause", pausePresses) else { return }
+        session.setPaused(value)
+        onChange?()  // the icon first: the user judges by it whether the press worked
+        log(session.isPaused ? "recording paused" : "recording resumed")
+        playSound(session.isPaused ? "Bottle" : "Tink")
+        pausePresses.changed(at: eventNow())
+    }
+
     func toggleManual(source: ToggleSource) {
-        guard accepts(source) else { return }
+        guard accepts(source, "recording", presses) else { return }
         if isRecording {
             if !micUsers.isEmpty { suppressAuto = true }
             log("recording stopped manually (\(source.name))")
@@ -54,14 +72,23 @@ final class RecorderController: ObservableObject {
         }
     }
 
-    private func accepts(_ source: ToggleSource) -> Bool {
-        guard case .hotKey(let pressedAt) = source, !presses.accepts(pressedAt: pressedAt) else { return true }
-        log("recording hotkey ignored: pressed before the previous change was finished")
+    private func accepts(_ source: ToggleSource, _ what: String, _ filter: PressFilter) -> Bool {
+        guard case .hotKey(let pressedAt) = source, !filter.accepts(pressedAt: pressedAt) else { return true }
+        log("\(what) hotkey ignored: pressed before the previous change was finished")
         return false
     }
 
-    func stop() {
+    /// Both hotkeys: a start or a stop changes what either press would do.
+    private func stateChanged() {
+        presses.changed(at: eventNow())
+        pausePresses.changed(at: eventNow())
+    }
+
+    /// A pause must survive a recording that ends by itself (call glitch, sleep): `keepPause` makes the next
+    /// auto recording start paused. When the user ends it, the pause is over.
+    func stop(keepPause: Bool = false) {
         guard let session else { return }
+        pauseCarry = keepPause && session.isPaused ? PauseCarry(since: hostNow()) : nil
         let minDuration = mode == .manual ? 0 : settings.minDuration
         if session.stop(minDuration: minDuration) {
             lastSaved = session.folder
@@ -75,7 +102,7 @@ final class RecorderController: ObservableObject {
         activeSince = nil
         autoStop = nil
         playSound("Pop")
-        presses.changed(at: eventNow())
+        stateChanged()
         onChange?()
     }
 
@@ -84,7 +111,7 @@ final class RecorderController: ObservableObject {
         sleeping = true
         guard isRecording else { return }
         log("system is going to sleep, stopping recording")
-        stop()
+        stop(keepPause: true)
     }
 
     func didWake() {
@@ -93,17 +120,20 @@ final class RecorderController: ObservableObject {
     }
 
     private func start(mode: Mode, apps: [String]) {
+        let startPaused = mode == .auto && pauseCarry?.applies(at: hostNow()) == true
         do {
-            let session = try RecordingSession(outputDir: settings.outputDir, apps: apps)
+            let session = try RecordingSession(outputDir: settings.outputDir, apps: apps, paused: startPaused)
+            pauseCarry = nil
             self.session = session
             self.mode = mode
             autoStop = mode == .auto ? AutoStopTracker() : nil
             log("recording started [\(mode)] (\(apps.joined(separator: ", "))) -> \(session.folder.lastPathComponent)")
-            playSound("Tink")
+            if startPaused { log("recording starts paused: the previous one ended during a pause") }
+            playSound(startPaused ? "Bottle" : "Tink")
         } catch {
             log("failed to start recording: \(error)")
         }
-        presses.changed(at: eventNow())
+        stateChanged()
         onChange?()
     }
 
@@ -128,7 +158,7 @@ final class RecorderController: ObservableObject {
             activeSince = nil
             if autoStop?.shouldStop(micBusy: !users.isEmpty, now: now, delay: settings.stopDelay) == true {
                 log("call ended (mic free for \(Int(settings.stopDelay)) s), stopping recording")
-                stop()
+                stop(keepPause: true)
             }
         } else if users.isEmpty || sleeping {
             activeSince = nil
@@ -161,6 +191,17 @@ enum ToggleSource {
         if case .menu = self { return "menu" }
         return "hotkey"
     }
+}
+
+/// Remembers that a recording ended during a pause. Times are host time (`hostNow`), which stands still while
+/// the Mac sleeps and can't be moved by a clock change.
+struct PauseCarry {
+    let since: TimeInterval
+    private static let lifetime: TimeInterval = 600
+
+    init(since: TimeInterval) { self.since = since }
+
+    func applies(at now: TimeInterval) -> Bool { now - since < Self.lifetime }
 }
 
 /// Tells when an auto recording should stop: the mic has been free for `delay` seconds in a row.

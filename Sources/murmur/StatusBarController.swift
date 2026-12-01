@@ -25,7 +25,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     func refresh() {
         guard let button = statusItem.button else { return }
-        if let session = recorder.session {
+        if recorder.isPaused {
+            let config = NSImage.SymbolConfiguration(paletteColors: [.systemOrange])
+            button.image = NSImage(systemSymbolName: "pause.circle.fill", accessibilityDescription: "Пауза")?
+                .withSymbolConfiguration(config)
+            button.image?.isTemplate = false
+            button.title = ""
+        } else if let session = recorder.session {
             let config = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
             button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Запись")?
                 .withSymbolConfiguration(config)
@@ -54,7 +60,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if let session = recorder.session {
             let apps = session.apps.filter { $0 != "manual" }.sorted().joined(separator: ", ")
             let kind = recorder.mode == .manual ? "Ручная запись" : "Запись встречи"
-            status = "● \(kind) · \(formatElapsed(Date().timeIntervalSince(session.startedAt)))" + (apps.isEmpty ? "" : " · \(apps)")
+            let paused = session.pauses.last.flatMap { $0.end == nil ? Date().timeIntervalSince(session.startedAt) - $0.start : nil }
+            status = (paused.map { "⏸ Пауза \(formatElapsed($0)), звук не пишется · " } ?? "")
+                + "● \(kind) · \(formatElapsed(Date().timeIntervalSince(session.startedAt)))" + (apps.isEmpty ? "" : " · \(apps)")
         } else if !settings.autoRecord {
             status = "Автозапись выключена"
         } else if !recorder.micUsers.isEmpty {
@@ -82,6 +90,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         toggle.representedObject = recorder.session
         if let hk = settings.hotKey { toggle.title += "    \(hk.display)" }
         menu.addItem(toggle)
+
+        if recorder.isRecording {
+            let pause = item(recorder.isPaused ? "Продолжить запись" : "Пауза (не записывать)",
+                             symbol: recorder.isPaused ? "play.circle" : "pause.circle",
+                             action: #selector(togglePause(_:)))
+            pause.tag = recorder.isPaused ? 0 : 1  // what the click should do, fixed when the menu opened
+            pause.representedObject = recorder.session
+            if !settings.pauseKeyTaken && !settings.pauseKeyFailed { pause.title += "    \(HotKeyCombo.pauseCombo.display)" }
+            menu.addItem(pause)
+        }
 
         let auto = item("Автозапись встреч", symbol: "waveform", action: #selector(toggleAuto))
         auto.state = settings.autoRecord ? .on : .off
@@ -163,6 +181,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let opened = sender.representedObject as? RecordingSession
         guard opened === recorder.session, (sender.tag == 1) == !recorder.isRecording else { return }
         recorder.toggleManual(source: .menu)
+    }
+
+    @objc private func togglePause(_ sender: NSMenuItem) {
+        guard let session = sender.representedObject as? RecordingSession, session === recorder.session else { return }
+        recorder.togglePause(source: .menu, to: sender.tag == 1)
     }
 
     @objc private func toggleAuto() {

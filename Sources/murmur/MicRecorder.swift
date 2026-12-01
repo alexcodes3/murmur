@@ -2,10 +2,10 @@ import AVFoundation
 import Foundation
 
 /// Records the default input device (your microphone) and follows device changes (e.g. AirPods connect).
-/// Control methods (`start`, `stop`) are called on the main thread; every AVAudioEngine
+/// Control methods (`start`, `stop`, `setPaused`) are called on the main thread; every AVAudioEngine
 /// operation runs on a private serial queue, because creating/starting an engine can block for many
 /// seconds while a Bluetooth headset switches profile, and the main thread must stay responsive
-/// (hotkeys, the other track's start).
+/// (hotkeys, pause, the other track's start).
 ///
 /// After a device switch a reused AVAudioEngine can "start" without errors yet deliver no
 /// buffers, so every restart builds a fresh engine, a watchdog restarts input when buffers stop arriving,
@@ -30,9 +30,10 @@ final class MicRecorder {
     private var watchdog: DispatchSourceTimer?
     private var stall = StallDetector(timeout: 6, maxTimeout: 60)
 
-    func start(to url: URL, startedAt: Date) throws {
+    func start(to url: URL, startedAt: Date, paused: Bool = false) throws {
         let writer = try AudioFileWriter(url: url, sampleRate: 48_000, channels: 1, label: "mic", startedAt: startedAt)
         fileWriter = writer
+        if paused { writer.setPaused(true, at: hostNow()) }
         // A moment later, so that a headset switching profile doesn't hold up the start of system audio.
         queue.asyncAfter(deadline: .now() + 0.5) { [self] in
             guard !stopped.isSet else { return }
@@ -62,6 +63,8 @@ final class MicRecorder {
         }
         fileWriter = nil
     }
+
+    func setPaused(_ value: Bool, at time: TimeInterval) { fileWriter?.setPaused(value, at: time) }
 
     private func teardownEngine() {
         dispatchPrecondition(condition: .onQueue(queue))

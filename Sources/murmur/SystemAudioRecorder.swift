@@ -23,8 +23,9 @@ final class SystemAudioRecorder {
     /// Never throws for capture errors (e.g. `get tfmt failed: !obj` while Core Audio is reconfiguring at call
     /// start): it retries with backoff, a watchdog restarts capture when buffers stop, and the writer pads
     /// gaps with silence so "Собеседники" stay aligned with the mic track.
-    func start(to url: URL, startedAt: Date) throws {
+    func start(to url: URL, startedAt: Date, paused: Bool = false) throws {
         writer = try AudioFileWriter(url: url, sampleRate: 48_000, channels: 2, label: "system", startedAt: startedAt)
+        if paused { writer?.setPaused(true, at: hostNow()) }
         addListener(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
         attemptStart()
         startWatchdog()
@@ -40,6 +41,8 @@ final class SystemAudioRecorder {
         writer?.close()
         writer = nil
     }
+
+    func setPaused(_ value: Bool, at time: TimeInterval) { writer?.setPaused(value, at: time) }
 
     private var isCapturing: Bool { aggregateID != kAudioObjectUnknown }
 

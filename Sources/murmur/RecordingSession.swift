@@ -5,24 +5,39 @@ final class RecordingSession {
     let folder: URL
     let startedAt = Date()
     private(set) var apps: Set<String>
+    /// Pauses in seconds from the start; `end` is nil while the pause is still on.
+    private(set) var pauses: [(start: TimeInterval, end: TimeInterval?)] = []
     private let mic = MicRecorder()
     private let system = SystemAudioRecorder()
 
-    init(outputDir: URL, apps: [String]) throws {
+    init(outputDir: URL, apps: [String], paused: Bool = false) throws {
         self.apps = Set(apps)
         let stamp = DateFormatter.fileStamp.string(from: startedAt)
         let label = apps.first.map { "_" + Self.shortName($0) } ?? ""
         folder = outputDir.appendingPathComponent(stamp + label, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        // The mic is asynchronous (see MicRecorder), so it doesn't depend on system audio, which can hang
-        // (permission prompt, Core Audio).
+        // Both start muted if asked to, so nothing gets in before the pause takes effect. The mic is asynchronous
+        // (see MicRecorder), so it doesn't depend on system audio, which can hang (permission prompt, Core Audio).
+        if paused { pauses.append((0, nil)) }
         do {
-            try mic.start(to: folder.appendingPathComponent("mic.aac"), startedAt: startedAt)
+            try mic.start(to: folder.appendingPathComponent("mic.aac"), startedAt: startedAt, paused: paused)
         } catch { log("mic start failed: \(error)") }
         do {
-            try system.start(to: folder.appendingPathComponent("system.aac"), startedAt: startedAt)
+            try system.start(to: folder.appendingPathComponent("system.aac"), startedAt: startedAt, paused: paused)
         } catch { log("system audio start failed: \(error)") }
+        writeMeta(endedAt: nil)
+    }
+
+    var isPaused: Bool { pauses.last.map { $0.end == nil } ?? false }
+
+    func setPaused(_ value: Bool) {
+        guard value != isPaused else { return }
+        let time = hostNow()
+        mic.setPaused(value, at: time)
+        system.setPaused(value, at: time)
+        let now = Date().timeIntervalSince(startedAt)
+        if value { pauses.append((now, nil)) } else { pauses[pauses.count - 1].end = now }
         writeMeta(endedAt: nil)
     }
 
@@ -40,6 +55,7 @@ final class RecordingSession {
         system.stop()
         mic.stop()
         let duration = endedAt.timeIntervalSince(startedAt)
+        if isPaused { pauses[pauses.count - 1].end = duration }
         if duration < minDuration {
             try? FileManager.default.removeItem(at: folder)
             return false
@@ -51,6 +67,13 @@ final class RecordingSession {
     private func writeMeta(endedAt: Date?) {
         let iso = ISO8601DateFormatter()
         var meta: [String: Any] = ["started_at": iso.string(from: startedAt), "apps": apps.sorted()]
+        if !pauses.isEmpty {
+            meta["pauses"] = pauses.map { p -> [String: Any] in
+                var d: [String: Any] = ["start": (p.start * 10).rounded() / 10]
+                if let end = p.end { d["end"] = (end * 10).rounded() / 10 }
+                return d
+            }
+        }
         if let endedAt {
             meta["ended_at"] = iso.string(from: endedAt)
             meta["duration_sec"] = Int(endedAt.timeIntervalSince(startedAt))

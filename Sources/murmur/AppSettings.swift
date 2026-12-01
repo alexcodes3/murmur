@@ -48,6 +48,9 @@ struct HotKeyCombo: Codable, Equatable {
     static let defaultCombo = HotKeyCombo(keyCode: UInt32(kVK_ANSI_R),
                                           carbonModifiers: UInt32(controlKey | optionKey),
                                           display: "⌃⌥R")
+    static let pauseCombo = HotKeyCombo(keyCode: UInt32(kVK_ANSI_P),
+                                        carbonModifiers: UInt32(controlKey | optionKey),
+                                        display: "⌃⌥P")
 }
 
 @MainActor
@@ -131,6 +134,14 @@ final class AppSettings: ObservableObject {
         } else {
             hotKey = .defaultCombo
         }
+    }
+
+    /// ⌃⌥P could not be registered for the current recording (registration failed): menu only.
+    var pauseKeyFailed = false
+
+    /// The user's recording hotkey is the pause combo: pause then has no hotkey (menu only).
+    var pauseKeyTaken: Bool {
+        hotKey?.keyCode == HotKeyCombo.pauseCombo.keyCode && hotKey?.carbonModifiers == HotKeyCombo.pauseCombo.carbonModifiers
     }
 
     var outputDir: URL {

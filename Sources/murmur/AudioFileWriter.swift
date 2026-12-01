@@ -32,6 +32,23 @@ final class AudioFileWriter: @unchecked Sendable {
                                commonFormat: .pcmFormatFloat32, interleaved: false)
     }
 
+    private let pauseLock = NSLock()
+    private var pauseGate = PauseGate()
+
+    /// While paused, incoming audio is replaced with zeros before it reaches the file: nothing said during
+    /// a pause is stored, and the time axis stays intact. `at` is host time in seconds (see `hostNow`).
+    func setPaused(_ value: Bool, at time: TimeInterval) {
+        pauseLock.lock()
+        defer { pauseLock.unlock() }
+        pauseGate.set(paused: value, at: time)
+    }
+
+    private func isMuted(capturedAt: TimeInterval?, duration: TimeInterval) -> Bool {
+        pauseLock.lock()
+        defer { pauseLock.unlock() }
+        return pauseGate.mutes(capturedAt: capturedAt, duration: duration, now: hostNow())
+    }
+
     /// Takes ownership of `buffer` (it must not be reused by the caller).
     ///
     /// If the file lags behind the session clock (capture started late or had a gap), the hole is filled
@@ -41,6 +58,7 @@ final class AudioFileWriter: @unchecked Sendable {
     func write(_ buffer: AVAudioPCMBuffer, capturedAt: TimeInterval? = nil, arrivedAt: Date = Date()) {
         guard buffer.format.sampleRate > 0 else { return }
         let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+        if isMuted(capturedAt: capturedAt, duration: duration) { buffer.zero() }
         // A buffer may arrive late (delivered in a burst): it belongs to the moment it was captured.
         // A timestamp too far off is not believed (age 0: by arrival).
         let lag = capturedAt.map { hostNow() - ($0 + duration) } ?? 0
@@ -112,6 +130,33 @@ final class AudioFileWriter: @unchecked Sendable {
 
 /// Monotonic host time in seconds: the clock of audio timestamps (`mHostTime`, `AVAudioTime.hostTime`).
 func hostNow() -> TimeInterval { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
+
+/// Decides which buffers fall into a pause. Judged by capture time, because a delayed buffer can arrive
+/// long after the pause ended (and a late one can arrive after it began while holding earlier speech).
+struct PauseGate {
+    private var intervals: [(start: TimeInterval, end: TimeInterval?)] = []
+    private static let before: TimeInterval = 0.05   // margins: drop a bit of speech rather than leak some
+    private static let after: TimeInterval = 0.2
+    private static let trusted: TimeInterval = 2     // an older timestamp is not taken at its word
+    private static let unknownTimeGrace: TimeInterval = 0.5
+
+    private var isPaused: Bool { intervals.last.map { $0.end == nil } ?? false }
+
+    mutating func set(paused: Bool, at time: TimeInterval) {
+        guard paused != isPaused else { return }
+        if paused { intervals.append((time, nil)) } else { intervals[intervals.count - 1].end = time }
+    }
+
+    func mutes(capturedAt: TimeInterval?, duration: TimeInterval, now: TimeInterval) -> Bool {
+        guard !intervals.isEmpty else { return false }
+        let byCapture = capturedAt.map { start in
+            intervals.contains { start + duration > $0.start - Self.before && start < ($0.end ?? .infinity) + Self.after }
+        }
+        if let start = capturedAt, let byCapture, start <= now + 0.5, start + duration >= now - Self.trusted { return byCapture }
+        // Unusable or very old timestamp: mute if either clock says it belongs to a pause.
+        return byCapture == true || intervals.contains { $0.start <= now && now < ($0.end ?? .infinity) + Self.unknownTimeGrace }
+    }
+}
 
 func aacSettings(sampleRate: Double, channels: AVAudioChannelCount) -> [String: Any] {
     [
