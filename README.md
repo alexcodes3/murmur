@@ -8,6 +8,7 @@
 - 🧠 **Meeting notes.** After transcription an LLM agent from your existing subscription ([GitHub Copilot CLI](https://github.com/github/copilot-cli) or [Claude Code](https://www.anthropic.com/claude-code)) writes `summary.md`: summary, participants, decisions, *who owes what to whom*, your own tasks and open questions.
 - 🔁 **Echo removal.** Without headphones the mic hears the speakers. Murmur drops mic phrases that repeat what the remote side said at the same moment.
 - ⌨️ **Global hotkey** (default `⌃⌥R`) to start or stop a recording manually.
+- 🌙 **Sleep.** Closing the lid ends any menu bar recording.
 
 > The UI is in Russian.
 

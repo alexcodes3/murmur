@@ -16,10 +16,13 @@ final class RecorderController: ObservableObject {
 
     private let settings: AppSettings
     private var activeSince: Date?
-    private var inactiveSince: Date?
+    private var autoStop: AutoStopTracker?
     /// Set when the user manually stops an auto recording; prevents immediate restart until the mic is released.
     private var suppressAuto = false
     private var timer: Timer?
+    /// Between willSleep and didWake: auto recording must not start (apps may still hold the mic).
+    private var sleeping = false
+    private var presses = PressFilter()
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -37,13 +40,24 @@ final class RecorderController: ObservableObject {
         tick()
     }
 
-    func toggleManual() {
+    func toggleManual(source: ToggleSource) {
+        guard accepts(source) else { return }
         if isRecording {
             if !micUsers.isEmpty { suppressAuto = true }
+            log("recording stopped manually (\(source.name))")
             stop()
         } else {
+            sleeping = false
+            let users = AudioProcesses.inputUsers(ignoring: settings.ignore)
+            micUsers = uniqueNames(users)
             start(mode: .manual, apps: micUsers.isEmpty ? ["manual"] : micUsers)
         }
+    }
+
+    private func accepts(_ source: ToggleSource) -> Bool {
+        guard case .hotKey(let pressedAt) = source, !presses.accepts(pressedAt: pressedAt) else { return true }
+        log("recording hotkey ignored: pressed before the previous change was finished")
+        return false
     }
 
     func stop() {
@@ -59,9 +73,23 @@ final class RecorderController: ObservableObject {
         self.session = nil
         mode = nil
         activeSince = nil
-        inactiveSince = nil
+        autoStop = nil
         playSound("Pop")
+        presses.changed(at: eventNow())
         onChange?()
+    }
+
+    /// The Mac is going to sleep: nothing can be captured any more, so close the recording.
+    func stopForSleep() {
+        sleeping = true
+        guard isRecording else { return }
+        log("system is going to sleep, stopping recording")
+        stop()
+    }
+
+    func didWake() {
+        sleeping = false
+        activeSince = nil
     }
 
     private func start(mode: Mode, apps: [String]) {
@@ -69,17 +97,23 @@ final class RecorderController: ObservableObject {
             let session = try RecordingSession(outputDir: settings.outputDir, apps: apps)
             self.session = session
             self.mode = mode
+            autoStop = mode == .auto ? AutoStopTracker() : nil
             log("recording started [\(mode)] (\(apps.joined(separator: ", "))) -> \(session.folder.lastPathComponent)")
             playSound("Tink")
         } catch {
             log("failed to start recording: \(error)")
         }
+        presses.changed(at: eventNow())
         onChange?()
+    }
+
+    private func uniqueNames(_ users: [AudioProcessInfo]) -> [String] {
+        Array(Set(users.map { displayName(for: $0) })).sorted()
     }
 
     private func tick() {
         let users = AudioProcesses.inputUsers(ignoring: settings.ignore)
-        let names = Array(Set(users.map { displayName(for: $0) })).sorted()
+        let names = uniqueNames(users)
         if names != micUsers {
             log("mic users: \(users.map { "\($0.bundleID)[\($0.pid)]" }.joined(separator: ", "))")
         }
@@ -89,21 +123,19 @@ final class RecorderController: ObservableObject {
 
         if users.isEmpty { suppressAuto = false }
         if let session { session.noteApps(micUsers) }
-        if mode == .manual { return }
 
-        if !users.isEmpty {
-            inactiveSince = nil
-            guard session == nil, settings.autoRecord, !suppressAuto else { return }
+        if session != nil {
+            activeSince = nil
+            if autoStop?.shouldStop(micBusy: !users.isEmpty, now: now, delay: settings.stopDelay) == true {
+                log("call ended (mic free for \(Int(settings.stopDelay)) s), stopping recording")
+                stop()
+            }
+        } else if users.isEmpty || sleeping {
+            activeSince = nil
+        } else if settings.autoRecord, !suppressAuto {
             if activeSince == nil { activeSince = now }
             if now.timeIntervalSince(activeSince!) >= settings.startDelay {
                 start(mode: .auto, apps: micUsers)
-            }
-        } else {
-            activeSince = nil
-            guard session != nil else { return }
-            if inactiveSince == nil { inactiveSince = now }
-            if now.timeIntervalSince(inactiveSince!) >= settings.stopDelay {
-                stop()
             }
         }
     }
@@ -118,5 +150,30 @@ final class RecorderController: ObservableObject {
     private func playSound(_ name: String) {
         guard settings.playSounds else { return }
         NSSound(named: NSSound.Name(name))?.play()
+    }
+}
+
+enum ToggleSource {
+    case hotKey(pressedAt: TimeInterval)
+    case menu
+
+    var name: String {
+        if case .menu = self { return "menu" }
+        return "hotkey"
+    }
+}
+
+/// Tells when an auto recording should stop: the mic has been free for `delay` seconds in a row.
+struct AutoStopTracker {
+    private var freeSince: Date?
+
+    mutating func shouldStop(micBusy: Bool, now: Date, delay: TimeInterval) -> Bool {
+        if micBusy {
+            freeSince = nil
+            return false
+        }
+        let since = freeSince ?? now
+        freeSince = since
+        return now.timeIntervalSince(since) >= delay
     }
 }

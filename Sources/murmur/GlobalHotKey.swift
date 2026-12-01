@@ -5,15 +5,18 @@ import Foundation
 final class GlobalHotKey {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
-    private let action: () -> Void
+    private let action: (_ pressedAt: TimeInterval) -> Void
 
-    init(action: @escaping () -> Void) {
+    /// `pressedAt` is when the key was pressed (clock: `eventNow`): the action itself may run much later,
+    /// after the main thread was blocked.
+    init(action: @escaping (_ pressedAt: TimeInterval) -> Void) {
         self.action = action
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
             guard let userData else { return noErr }
             let me = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
-            DispatchQueue.main.async { me.action() }
+            let pressedAt = GetEventTime(event)
+            DispatchQueue.main.async { me.action(pressedAt) }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handlerRef)
     }
@@ -33,4 +36,18 @@ final class GlobalHotKey {
         if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
         hotKeyRef = nil
     }
+}
+
+/// Current time on the clock of hotkey events.
+func eventNow() -> TimeInterval { GetCurrentEventTime() }
+
+/// Drops hotkey presses made before the last start or stop was finished. Presses queued while the
+/// main thread is blocked arrive together afterwards: a second "nothing happened" press must not undo what
+/// the first one (or an auto start) has just done.
+struct PressFilter {
+    private var lastChange: TimeInterval = -.infinity
+
+    mutating func changed(at time: TimeInterval) { lastChange = time }
+
+    func accepts(pressedAt: TimeInterval) -> Bool { pressedAt > lastChange + 0.3 }
 }

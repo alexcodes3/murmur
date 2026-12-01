@@ -123,6 +123,28 @@ final class TranscriptTests: XCTestCase {
     }
 }
 
+final class AutoStopTrackerTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 0)
+
+    func testStopsOnlyAfterMicIsFreeLongEnough() {
+        var tracker = AutoStopTracker()
+        XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0, delay: 150))
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 10, delay: 150))
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 159, delay: 150))
+        XCTAssertTrue(tracker.shouldStop(micBusy: false, now: t0 + 160, delay: 150))
+    }
+
+    func testBusyMicResetsTheCountdown() {
+        var tracker = AutoStopTracker()
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0, delay: 150))
+        XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0 + 140, delay: 150))
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 141, delay: 150))
+        XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 290, delay: 150))
+        XCTAssertTrue(tracker.shouldStop(micBusy: false, now: t0 + 291, delay: 150))
+    }
+
+}
+
 final class StallDetectorTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 0)
 
@@ -192,6 +214,15 @@ final class AudioFileWriterTests: XCTestCase {
 }
 
 final class PressAndPauseCarryTests: XCTestCase {
+    func testPressesMadeBeforeTheLastChangeAreIgnored() {
+        var f = PressFilter()
+        XCTAssertTrue(f.accepts(pressedAt: 1))
+        f.changed(at: 100)                           // e.g. an auto start that blocked the main thread till 100
+        XCTAssertFalse(f.accepts(pressedAt: 90))     // pressed while it was blocked
+        XCTAssertFalse(f.accepts(pressedAt: 100.1))
+        XCTAssertTrue(f.accepts(pressedAt: 101))
+    }
+
     func testWriteAfterCloseIsIgnored() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-\(UUID()).aac")
         defer { try? FileManager.default.removeItem(at: url) }

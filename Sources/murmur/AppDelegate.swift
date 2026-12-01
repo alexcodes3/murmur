@@ -23,12 +23,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.transcriber.enqueue(folder)
         }
 
-        hotKey = GlobalHotKey { [weak self] in
-            MainActor.assumeIsolated { self?.recorder.toggleManual() }
+        hotKey = GlobalHotKey { [weak self] pressedAt in
+            MainActor.assumeIsolated { self?.recorder.toggleManual(source: .hotKey(pressedAt: pressedAt)) }
         }
         settings.$hotKey.combineLatest(settings.$capturingHotKey)
             .sink { [weak self] combo, capturing in self?.hotKey?.register(capturing ? nil : combo) }
             .store(in: &cancellables)
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.recorder.stopForSleep() }
+        }
+
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recorder.didWake() }
+            }
+        }
 
         enableLaunchAtLoginOnFirstRun()
         recorder.startMonitoring()
@@ -36,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if recorder.isRecording { log("recording stopped: app is terminating") }
         recorder.stop()
         transcriber.cancelAll()
     }

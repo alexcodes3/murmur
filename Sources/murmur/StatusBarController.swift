@@ -77,7 +77,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         let toggle = item(recorder.isRecording ? "Остановить запись" : "Начать запись",
                           symbol: recorder.isRecording ? "stop.circle" : "record.circle",
-                          action: #selector(toggleRecording))
+                          action: #selector(toggleRecording(_:)))
+        toggle.tag = recorder.isRecording ? 0 : 1  // what the click should do, fixed when the menu opened
+        toggle.representedObject = recorder.session
         if let hk = settings.hotKey { toggle.title += "    \(hk.display)" }
         menu.addItem(toggle)
 
@@ -156,7 +158,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     // MARK: Actions
 
-    @objc private func toggleRecording() { recorder.toggleManual() }
+    /// Recording may have started or stopped by itself while the menu was open: a stale item does nothing.
+    @objc private func toggleRecording(_ sender: NSMenuItem) {
+        let opened = sender.representedObject as? RecordingSession
+        guard opened === recorder.session, (sender.tag == 1) == !recorder.isRecording else { return }
+        recorder.toggleManual(source: .menu)
+    }
 
     @objc private func toggleAuto() {
         settings.autoRecord.toggle()
@@ -191,6 +198,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func showSettings() { openSettings() }
 
     @objc private func quit() {
+        if recorder.isRecording { log("recording stopped: Quit from the menu") }
         recorder.stop()
         NSApp.terminate(nil)
     }
