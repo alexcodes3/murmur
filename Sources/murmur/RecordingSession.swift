@@ -15,8 +15,14 @@ final class RecordingSession {
         folder = outputDir.appendingPathComponent(stamp + label, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        do { try mic.start(to: folder.appendingPathComponent("mic.aac")) } catch { log("mic start failed: \(error)") }
-        do { try system.start(to: folder.appendingPathComponent("system.aac")) } catch { log("system audio start failed: \(error)") }
+        // The mic is asynchronous (see MicRecorder), so it doesn't depend on system audio, which can hang
+        // (permission prompt, Core Audio).
+        do {
+            try mic.start(to: folder.appendingPathComponent("mic.aac"), startedAt: startedAt)
+        } catch { log("mic start failed: \(error)") }
+        do {
+            try system.start(to: folder.appendingPathComponent("system.aac"), startedAt: startedAt)
+        } catch { log("system audio start failed: \(error)") }
         writeMeta(endedAt: nil)
     }
 
@@ -27,14 +33,18 @@ final class RecordingSession {
     /// Stops recording; returns false if the session was discarded as too short.
     @discardableResult
     func stop(minDuration: TimeInterval) -> Bool {
-        mic.stop()
+        // The files close first: stopping the devices may block for seconds, and nothing may be recorded meanwhile.
+        let endedAt = Date()
+        mic.closeFile()
+        system.closeFile()
         system.stop()
-        let duration = Date().timeIntervalSince(startedAt)
+        mic.stop()
+        let duration = endedAt.timeIntervalSince(startedAt)
         if duration < minDuration {
             try? FileManager.default.removeItem(at: folder)
             return false
         }
-        writeMeta(endedAt: Date())
+        writeMeta(endedAt: endedAt)
         return true
     }
 
@@ -66,6 +76,7 @@ extension DateFormatter {
 }
 
 private let logFile: FileHandle? = {
+    if NSClassFromString("XCTestCase") != nil { return nil }  // tests must not write to the user's log
     let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Murmur.log").path
     let fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
     return fd >= 0 ? FileHandle(fileDescriptor: fd, closeOnDealloc: true) : nil

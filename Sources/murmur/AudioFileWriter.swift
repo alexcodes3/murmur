@@ -10,8 +10,18 @@ final class AudioFileWriter: @unchecked Sendable {
     private var file: AVAudioFile?
     private var converter: AVAudioConverter?
     private let queue: DispatchQueue
+    private let label: String
+    /// Session clock: the file position of a buffer is its arrival time relative to this moment.
+    private let startedAt: Date
+    /// Frames written so far in `format`; touched only on `queue`.
+    private var framesWritten: AVAudioFramePosition = 0
 
-    init(url: URL, sampleRate: Double, channels: AVAudioChannelCount, label: String) throws {
+    /// Frames written so far (in the file's format). Used by watchdogs to see whether capture is alive.
+    var writtenFrames: AVAudioFramePosition { queue.sync { framesWritten } }
+
+    init(url: URL, sampleRate: Double, channels: AVAudioChannelCount, label: String, startedAt: Date) throws {
+        self.label = label
+        self.startedAt = startedAt
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
                                          channels: channels, interleaved: false) else {
             throw CoreAudioError.status("writer format", -1)
@@ -23,18 +33,53 @@ final class AudioFileWriter: @unchecked Sendable {
     }
 
     /// Takes ownership of `buffer` (it must not be reused by the caller).
-    func write(_ buffer: AVAudioPCMBuffer) {
+    ///
+    /// If the file lags behind the session clock (capture started late or had a gap), the hole is filled
+    /// with silence first, so both tracks stay on the same time axis.
+    ///
+    /// `capturedAt`: host time (seconds) of the buffer's first sample, nil if unknown.
+    func write(_ buffer: AVAudioPCMBuffer, capturedAt: TimeInterval? = nil, arrivedAt: Date = Date()) {
+        guard buffer.format.sampleRate > 0 else { return }
+        let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+        // A buffer may arrive late (delivered in a burst): it belongs to the moment it was captured.
+        // A timestamp too far off is not believed (age 0: by arrival).
+        let lag = capturedAt.map { hostNow() - ($0 + duration) } ?? 0
+        let age = (0...5).contains(lag) ? lag : 0
         queue.async { [self] in
             guard let file else { return }
+            padSilence(to: arrivedAt.timeIntervalSince(startedAt) - age - duration, file: file)
             do {
                 if buffer.format == format {
                     try file.write(from: buffer)
+                    framesWritten += AVAudioFramePosition(buffer.frameLength)
                 } else if let converted = convert(buffer) {
                     try file.write(from: converted)
+                    framesWritten += AVAudioFramePosition(converted.frameLength)
                 }
             } catch {
                 log("write error: \(error)")
             }
+        }
+    }
+
+    /// Appends silence so the file is `seconds` long; gaps under 0.5 s are ignored. Runs on `queue`.
+    private func padSilence(to seconds: TimeInterval, file: AVAudioFile) {
+        var missing = AVAudioFramePosition(seconds * format.sampleRate) - framesWritten
+        guard missing > AVAudioFramePosition(format.sampleRate / 2) else { return }
+        log("\(label): padding \(String(format: "%.1f", Double(missing) / format.sampleRate)) s of silence")
+        let chunk = AVAudioFrameCount(format.sampleRate)
+        guard let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else { return }
+        silence.frameLength = chunk  // mDataByteSize follows frameLength; set it before zeroing
+        silence.zero()
+        do {
+            while missing > 0 {
+                silence.frameLength = AVAudioFrameCount(min(missing, AVAudioFramePosition(chunk)))
+                try file.write(from: silence)
+                framesWritten += AVAudioFramePosition(silence.frameLength)
+                missing -= AVAudioFramePosition(silence.frameLength)
+            }
+        } catch {
+            log("\(label): padding error: \(error)")
         }
     }
 
@@ -65,6 +110,9 @@ final class AudioFileWriter: @unchecked Sendable {
     }
 }
 
+/// Monotonic host time in seconds: the clock of audio timestamps (`mHostTime`, `AVAudioTime.hostTime`).
+func hostNow() -> TimeInterval { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
+
 func aacSettings(sampleRate: Double, channels: AVAudioChannelCount) -> [String: Any] {
     [
         AVFormatIDKey: kAudioFormatMPEG4AAC,
@@ -75,6 +123,12 @@ func aacSettings(sampleRate: Double, channels: AVAudioChannelCount) -> [String: 
 }
 
 extension AVAudioPCMBuffer {
+    func zero() {
+        for b in UnsafeMutableAudioBufferListPointer(mutableAudioBufferList) {
+            if let data = b.mData { memset(data, 0, Int(b.mDataByteSize)) }
+        }
+    }
+
     func deepCopy() -> AVAudioPCMBuffer? {
         guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameLength) else { return nil }
         copy.frameLength = frameLength
