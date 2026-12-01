@@ -107,7 +107,7 @@ murmur summarize DIR        # summary.md from transcript.md
 ## Notes and limitations
 
 - The other participants are not split per person yet (no diarization). Everyone remote is labelled **Собеседники**.
-- The app is ad-hoc signed. After rebuilding, macOS may ask for permissions again.
+- The app is ad-hoc signed, so after rebuilding macOS may ask for permissions again. To avoid that, create a self-signed code-signing certificate named `Murmur Local Signing` in your login keychain: `make install` uses it if it is there.
 - Murmur ignores Siri / dictation daemons and Handy itself, so dictation does not trigger a recording.
 
 ## Recording consent and responsibility
