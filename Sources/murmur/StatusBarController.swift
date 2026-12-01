@@ -31,13 +31,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 .withSymbolConfiguration(config)
             button.image?.isTemplate = false
             button.title = ""
-        } else if let session = recorder.session {
-            let config = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
-            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: tr("Запись", "Recording"))?
+        } else if recorder.isRecording {
+            // No timer here: elapsed time is in the menu header.
+            let config = NSImage.SymbolConfiguration(paletteColors: [.systemYellow])
+            button.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: tr("Запись", "Recording"))?
                 .withSymbolConfiguration(config)
             button.image?.isTemplate = false
-            button.title = " " + formatElapsed(Date().timeIntervalSince(session.startedAt))
-            button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            button.title = ""
         } else if transcriber.isBusy {
             button.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: tr("Расшифровка", "Transcribing"))
             button.image?.isTemplate = true
