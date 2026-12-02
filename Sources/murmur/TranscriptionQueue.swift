@@ -23,6 +23,9 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
     var isBusy: Bool { current != nil }
     var queuedCount: Int { pending.count }
 
+    /// The running job first, then the waiting ones.
+    var queuedFolders: [URL] { (current.map { [$0] } ?? []) + pending }
+
     func isQueued(_ folder: URL) -> Bool {
         current == folder || pending.contains(folder)
     }

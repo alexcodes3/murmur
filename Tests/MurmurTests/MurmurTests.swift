@@ -441,3 +441,108 @@ final class AudioProcessesTests: XCTestCase {
         XCTAssertNil(AudioProcesses.bundleID(reported: nil, path: nil))
     }
 }
+
+final class StuckEngineTests: XCTestCase {
+    /// A queue stuck forever (an engine call that never returns in Core Audio) must not hold up the caller.
+    func testWaitOnStuckQueueGivesUpAfterTimeout() {
+        let queue = DispatchQueue(label: "test.stuck")
+        let release = DispatchSemaphore(value: 0)
+        queue.async { release.wait() }
+        defer { release.signal() }
+
+        let returned = expectation(description: "runOnQueue returned")
+        var result: Bool?
+        var ranLater = false
+        let ran = expectation(description: "work ran once the queue was free")
+        DispatchQueue.global().async {
+            result = runOnQueue(queue, timeout: 0.3) {
+                ranLater = true
+                ran.fulfill()
+            }
+            returned.fulfill()
+        }
+        wait(for: [returned], timeout: 3)
+        XCTAssertEqual(result, false)
+        XCTAssertFalse(ranLater)
+
+        release.signal()
+        wait(for: [ran], timeout: 3)
+    }
+
+    func testWaitOnFreeQueueRunsTheWork() {
+        let queue = DispatchQueue(label: "test.free")
+        var ran = false
+        XCTAssertTrue(runOnQueue(queue, timeout: 3) { ran = true })
+        XCTAssertTrue(ran)
+    }
+}
+
+final class QueueProbeTests: XCTestCase {
+    func testStuckQueueIsSeenAndAWorkingOneIsNot() {
+        let probe = QueueProbe()
+        let queue = DispatchQueue(label: "test.probe")
+        XCTAssertEqual(probe.unansweredFor(on: queue, now: 100), 0)
+        queue.sync {}  // the probe block has run
+        XCTAssertEqual(probe.unansweredFor(on: queue, now: 200), 0, "an answered probe must not count as stuck")
+
+        let release = DispatchSemaphore(value: 0)
+        queue.sync {}
+        queue.async { release.wait() }  // the queue is stuck from now on
+        XCTAssertEqual(probe.unansweredFor(on: queue, now: 300), 0)  // the probe of t=200 was answered; new one sent
+        XCTAssertEqual(probe.unansweredFor(on: queue, now: 340), 40)
+        XCTAssertEqual(probe.unansweredFor(on: queue, now: 345), 45)
+        release.signal()
+        queue.sync {}
+        XCTAssertEqual(probe.unansweredFor(on: queue, now: 350), 0, "a queue that is free again is not stuck")
+    }
+}
+
+final class RestartHandoffTests: XCTestCase {
+    private func defaults() -> UserDefaults {
+        let name = "murmur.tests.handoff"  // fixed: cfprefsd may write the file again after the teardown
+        let d = UserDefaults(suiteName: name)!
+        addTeardownBlock {
+            d.removePersistentDomain(forName: name)
+            let plist = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Preferences/\(name).plist")
+            try? FileManager.default.removeItem(at: plist)
+        }
+        return d
+    }
+
+    func testHandoffIsTakenOnceAndKeepsEverything() {
+        let d = defaults()
+        var h = RestartHandoff(writtenAt: 1000)
+        h.transcribe = ["/r/a", "/r/b"]
+        h.pauseSince = 990
+        h.manual = ManualResume(armed: true)
+        h.suppressAuto = true
+        h.continues = true
+        h.restarts = [700, 1000]
+        h.save(to: d)
+        XCTAssertEqual(RestartHandoff.take(from: d, now: 1010), h)
+        XCTAssertNil(RestartHandoff.take(from: d, now: 1011), "taken once")
+    }
+
+    func testLateHandoffKeepsThePauseAndPreRebootOneIsIgnored() {
+        let d = defaults()
+        var paused = RestartHandoff(writtenAt: 1000)
+        paused.pauseSince = 990
+        paused.save(to: d)
+        let late = RestartHandoff.take(from: d, now: 1000 + RestartHandoff.lifetime + 1)
+        XCTAssertEqual(late?.pauseSince, 990, "a late handoff still carries the pause")
+        XCTAssertEqual(late?.isFresh(now: 1000 + RestartHandoff.lifetime + 1), false)
+        XCTAssertEqual(RestartHandoff(writtenAt: 1000).isFresh(now: 1010), true)
+        RestartHandoff(writtenAt: 1000).save(to: d)
+        XCTAssertNil(RestartHandoff.take(from: d, now: 50), "host time went back: a reboot")
+        XCTAssertNil(d.data(forKey: RestartHandoff.key), "an ignored handoff is removed too")
+    }
+
+    func testRestartsAreLimitedWithinTheWindow() {
+        XCTAssertTrue(RestartHandoff.mayRestart(after: [], now: 1000))
+        XCTAssertTrue(RestartHandoff.mayRestart(after: [900], now: 1000))
+        XCTAssertFalse(RestartHandoff.mayRestart(after: [900, 950], now: 1000))
+        XCTAssertTrue(RestartHandoff.mayRestart(after: [100, 950], now: 1000), "old restarts don't count")
+        XCTAssertTrue(RestartHandoff.mayRestart(after: [5000, 950], now: 1000), "restarts from before a reboot don't count")
+    }
+}

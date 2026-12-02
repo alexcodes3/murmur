@@ -7,6 +7,8 @@ final class RecordingSession {
     private(set) var apps: Set<String>
     /// Pauses in seconds from the start; `end` is nil while the pause is still on.
     private(set) var pauses: [(start: TimeInterval, end: TimeInterval?)] = []
+    /// Set by `stop` when the mic engine did not stop in time (stuck in Core Audio).
+    private(set) var micStuck = false
     private let mic = MicRecorder()
     private let system = SystemAudioRecorder()
 
@@ -31,6 +33,9 @@ final class RecordingSession {
 
     var isPaused: Bool { pauses.last.map { $0.end == nil } ?? false }
 
+    /// Main thread: for how long the mic engine queue hasn't answered (see `MicRecorder.unresponsiveFor`).
+    func micUnresponsiveFor(now: TimeInterval) -> TimeInterval { mic.unresponsiveFor(now: now) }
+
     func setPaused(_ value: Bool) {
         guard value != isPaused else { return }
         let time = hostNow()
@@ -47,13 +52,13 @@ final class RecordingSession {
 
     /// Stops recording; returns false if the session was discarded as too short.
     @discardableResult
-    func stop(minDuration: TimeInterval) -> Bool {
+    func stop(minDuration: TimeInterval, micTimeout: TimeInterval = 5) -> Bool {
         // The files close first: stopping the devices may block for seconds, and nothing may be recorded meanwhile.
         let endedAt = Date()
         mic.closeFile()
         system.closeFile()
         system.stop()
-        mic.stop()
+        micStuck = !mic.stop(timeout: micTimeout)
         let duration = endedAt.timeIntervalSince(startedAt)
         if isPaused { pauses[pauses.count - 1].end = duration }
         if duration < minDuration {
