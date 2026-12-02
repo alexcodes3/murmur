@@ -13,6 +13,12 @@ final class RecorderController: ObservableObject {
 
     var onChange: (() -> Void)?
     var onSaved: ((URL) -> Void)?
+    /// The mic engine is stuck in Core Audio: this process can't use the mic reliably any more and must restart.
+    /// Called when no recording runs. `manual`: a manual recording was cut short because of it, and the next
+    /// instance should go on with it. `continues`: a recording was cut for the restart, the next one goes on with it.
+    var onAudioStuck: ((_ manual: Bool, _ continues: Bool) -> Void)?
+    /// Can Murmur restart because of a stuck mic? `midRecording`: a recording would be cut for it (limited in a row).
+    var mayRestartForStuckMic: ((_ midRecording: Bool) -> Bool)?
 
     private let settings: AppSettings
     private var activeSince: Date?
@@ -25,6 +31,20 @@ final class RecorderController: ObservableObject {
     private var presses = PressFilter()
     private var pausePresses = PressFilter()
     private var pauseCarry: PauseCarry?
+    /// The mic engine queue hasn't answered this long: the engine is stuck inside Core Audio. Starting an engine can
+    /// legitimately block for several seconds while a Bluetooth headset switches profile.
+    static let micStuckAfter: TimeInterval = 30
+    /// The stuck mic of the current recording was already handled (restart refused: recording on without the mic).
+    private var micStuckSeen = false
+    /// A recording whose mic engine didn't stop in time. A long Bluetooth switch can do that too, so Murmur restarts
+    /// only if the engine stays stuck (see `tick`).
+    private var abandonedMic: RecordingSession?
+    private var abandonedChecks = 0
+    /// Until this host time the next recording continues one cut because of a stuck mic: kept however short.
+    private var keepNextUntil: TimeInterval?
+    private var keepCurrent = false
+    /// The app is restarting: nothing may start any more.
+    private var halted = false
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -86,11 +106,15 @@ final class RecorderController: ObservableObject {
 
     /// A pause must survive a recording that ends by itself (call glitch, sleep): `keepPause` makes the next
     /// auto recording start paused. When the user ends it, the pause is over.
-    func stop(keepPause: Bool = false) {
+    /// `forStuckMic`: cut because the mic got stuck mid-recording; Murmur restarts and records on, so the part is
+    /// kept whatever its length.
+    func stop(keepPause: Bool = false, forStuckMic: Bool = false) {
         guard let session else { return }
         pauseCarry = keepPause && session.isPaused ? PauseCarry(since: hostNow()) : nil
-        let minDuration = mode == .manual ? 0 : settings.minDuration
-        if session.stop(minDuration: minDuration) {
+        let wasManual = mode == .manual
+        let minDuration = wasManual || forStuckMic || keepCurrent ? 0 : settings.minDuration
+        // The probe already knows the engine is stuck: no point holding the main thread for long.
+        if session.stop(minDuration: minDuration, micTimeout: forStuckMic || micStuckSeen ? 0.5 : 5) {
             lastSaved = session.folder
             log("recording saved: \(session.folder.path)")
             onSaved?(session.folder)
@@ -104,6 +128,32 @@ final class RecorderController: ObservableObject {
         playSound("Pop")
         stateChanged()
         onChange?()
+        if forStuckMic {
+            onAudioStuck?(wasManual, true)
+        } else if session.micStuck {
+            log("mic engine didn't stop in time: Murmur restarts if it stays stuck")
+            abandonedMic = session
+            abandonedChecks = 0
+        }
+    }
+
+    /// The user stopped recording the current call by hand (handed to the next instance on a restart).
+    var autoSuppressed: Bool { suppressAuto }
+
+    /// Host time since which the last recording's pause is carried over (handed to the next instance on a restart).
+    var pauseCarrySince: TimeInterval? { pauseCarry?.since }
+
+    /// The first thing after a restart because of a stuck mic: take over the pause and go on with a manual recording.
+    /// An auto recording starts again by itself while the call holds the mic.
+    func restoreAfterRestart(pauseSince: TimeInterval?, manual: Bool, suppressAuto: Bool, continues: Bool) {
+        if let pauseSince { pauseCarry = PauseCarry(since: pauseSince) }
+        if suppressAuto { self.suppressAuto = true }
+        if continues { keepNextUntil = hostNow() + 600 }
+        guard manual, !isRecording else { return }
+        log("going on with the manual recording after the restart")
+        let users = AudioProcesses.inputUsers(ignoring: settings.ignore)
+        micUsers = uniqueNames(users)
+        start(mode: .manual, apps: micUsers.isEmpty ? ["manual"] : micUsers, carryPause: true)
     }
 
     /// The Mac is going to sleep: nothing can be captured any more, so close the recording.
@@ -119,11 +169,22 @@ final class RecorderController: ObservableObject {
         activeSince = nil
     }
 
-    private func start(mode: Mode, apps: [String]) {
-        let startPaused = mode == .auto && pauseCarry?.applies(at: hostNow()) == true
+    /// The app is about to restart: stop ticking and starting anything (the old process may linger a moment).
+    func halt() {
+        halted = true
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func start(mode: Mode, apps: [String], carryPause: Bool = false) {
+        guard !halted else { return }
+        let startPaused = (mode == .auto || carryPause) && pauseCarry?.applies(at: hostNow()) == true
         do {
             let session = try RecordingSession(outputDir: settings.outputDir, apps: apps, paused: startPaused)
             pauseCarry = nil
+            micStuckSeen = false
+            keepCurrent = keepNextUntil.map { hostNow() < $0 } ?? false
+            keepNextUntil = nil
             self.session = session
             self.mode = mode
             autoStop = mode == .auto ? AutoStopTracker() : nil
@@ -153,6 +214,35 @@ final class RecorderController: ObservableObject {
 
         if users.isEmpty { suppressAuto = false }
         if let session { session.noteApps(micUsers) }
+
+        if let abandoned = abandonedMic {
+            let waited = abandoned.micUnresponsiveFor(now: hostNow())
+            abandonedChecks += 1
+            if waited == 0, abandonedChecks > 1 {
+                log("mic engine came back by itself: no restart needed")
+                abandonedMic = nil
+            } else if waited >= Self.micStuckAfter, session == nil, !sleeping {
+                abandonedMic = nil
+                if mayRestartForStuckMic?(false) == true {
+                    log("mic engine still stuck in Core Audio after \(Int(waited)) s more")
+                    onAudioStuck?(false, false)
+                    return
+                }
+            }
+        }
+
+        if let session, !micStuckSeen {
+            let stuckFor = session.micUnresponsiveFor(now: hostNow())
+            if stuckFor >= Self.micStuckAfter {
+                micStuckSeen = true
+                if mayRestartForStuckMic?(true) == true {
+                    log("mic stuck in Core Audio for \(Int(stuckFor)) s: saving this part, Murmur restarts and records on")
+                    stop(keepPause: true, forStuckMic: true)
+                    return
+                }
+                log("mic stuck in Core Audio for \(Int(stuckFor)) s again: recording goes on without the mic")
+            }
+        }
 
         if session != nil {
             activeSince = nil

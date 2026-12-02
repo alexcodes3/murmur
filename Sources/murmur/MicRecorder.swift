@@ -17,6 +17,12 @@ final class MicRecorder {
 
     // Main thread only.
     private var fileWriter: AudioFileWriter?
+    private let probe = QueueProbe()
+
+    /// Main thread: for how long the engine queue hasn't run anything (a long time = stuck in Core Audio).
+    func unresponsiveFor(now: TimeInterval) -> TimeInterval {
+        probe.unansweredFor(on: queue, now: now)
+    }
 
     // `queue` only.
     private var engine: AVAudioEngine?
@@ -49,11 +55,16 @@ final class MicRecorder {
         fileWriter?.close()
     }
 
-    /// Waits for an engine operation in progress (if any).
-    func stop() {
+    /// Waits for an engine operation in progress (if any), but not forever: an engine call can get stuck inside
+    /// Core Audio for good (seen 2026-12-02: a device change at the end of a call, `inputNode.outputFormat` never
+    /// returned), and waiting for it froze the whole app with the recording unsaved. Returns false if the engine
+    /// was left behind stuck; the file is closed either way.
+    @discardableResult
+    func stop(timeout: TimeInterval = 5) -> Bool {
         stopped.set()
         fileWriter?.close()
-        queue.sync { [self] in
+        fileWriter = nil
+        let finished = runOnQueue(queue, timeout: timeout) { [self] in
             watchdog?.cancel()
             watchdog = nil
             retryWork?.cancel()
@@ -61,7 +72,10 @@ final class MicRecorder {
             teardownEngine()
             writer = nil
         }
-        fileWriter = nil
+        if !finished {
+            log("mic engine stuck in Core Audio for \(timeout) s, leaving it behind")
+        }
+        return finished
     }
 
     func setPaused(_ value: Bool, at time: TimeInterval) { fileWriter?.setPaused(value, at: time) }
@@ -163,6 +177,17 @@ final class MicRecorder {
         stall.restarted(frames: writer.writtenFrames, now: Date())
         log("mic input started: \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch")
     }
+}
+
+/// Runs `work` on `queue` and waits for it at most `timeout` seconds. Returns false on timeout; `work` then
+/// still runs whenever the queue gets to it.
+func runOnQueue(_ queue: DispatchQueue, timeout: TimeInterval, _ work: @escaping () -> Void) -> Bool {
+    let done = DispatchSemaphore(value: 0)
+    queue.async {
+        work()
+        done.signal()
+    }
+    return done.wait(timeout: .now() + timeout) == .success
 }
 
 /// A flag that can be set from one thread and read from another.

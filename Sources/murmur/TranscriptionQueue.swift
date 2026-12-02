@@ -8,6 +8,7 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
     enum Job { case transcribe, summarize }
 
     private(set) var current: URL?
+    private var currentJob = Job.transcribe
     private(set) var stage = ""
     private(set) var progress = 0.0
     private var pipeline: TranscriptionPipeline?
@@ -26,6 +27,9 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
 
     var isBusy: Bool { current != nil }
     var queuedCount: Int { pending.count }
+
+    /// The running job first, then the waiting ones.
+    var queuedJobs: [(URL, Job)] { (current.map { [($0, currentJob)] } ?? []) + pending }
 
     func isQueued(_ folder: URL) -> Bool {
         current == folder || pending.contains { $0.0 == folder }
@@ -48,6 +52,7 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
         guard current == nil, !pending.isEmpty else { onChange?(); return }
         let (folder, job) = pending.removeFirst()
         current = folder
+        currentJob = job
 
         let pipeline = job == .transcribe ? TranscriptionPipeline(engine: settings.transcriptionEngine) : nil
         let summarizer = job == .summarize || settings.autoSummarize ? settings.makeSummarizer() : nil
