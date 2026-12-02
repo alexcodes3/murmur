@@ -77,7 +77,7 @@ final class TranscriptionPipeline: @unchecked Sendable {
                 log("skipping unreadable track \(url.lastPathComponent): \(error)")
                 continue
             }
-            let ranges = SpeechDetector.segments(samples, sampleRate: Self.sampleRate)
+            let ranges = SpeechDetector.segments(samples, sampleRate: Self.sampleRate, pauses: Self.pauses(in: folder))
             for (i, range) in ranges.enumerated() {
                 if isCancelled { throw CancellationError() }
                 let wav = tmp.appendingPathComponent("seg.wav")
@@ -243,6 +243,15 @@ final class TranscriptionPipeline: @unchecked Sendable {
             .filter { $0.count > 1 })
     }
 
+    /// Pauses from meta.json, in seconds; an unfinished one ends at infinity.
+    static func pauses(in folder: URL) -> [(start: Double, end: Double)] {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
+              let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        return (meta["pauses"] as? [[String: Double]] ?? []).compactMap { p in
+            p["start"].map { ($0, p["end"] ?? .infinity) }
+        }
+    }
+
     static func markdown(_ segments: [TranscriptSegment], folder: URL) -> String {
         var header = "# Встреча"
         if let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
@@ -258,10 +267,13 @@ final class TranscriptionPipeline: @unchecked Sendable {
             if let d = meta["duration_sec"] as? Int { header += " · \(max(1, d / 60)) мин" }
         }
 
+        var pauses = Self.pauses(in: folder)
+
         // Merge consecutive phrases of the same speaker into paragraphs.
         var paragraphs: [TranscriptSegment] = []
         for seg in segments {
-            if var last = paragraphs.last, last.speaker == seg.speaker, seg.start - last.end < 3 {
+            if var last = paragraphs.last, last.speaker == seg.speaker, seg.start - last.end < 3,
+               !pauses.contains(where: { $0.start >= last.start && $0.start < seg.start }) {
                 last.text += " " + seg.text
                 paragraphs[paragraphs.count - 1] = TranscriptSegment(speaker: last.speaker, start: last.start, end: seg.end, text: last.text)
             } else {
@@ -270,10 +282,16 @@ final class TranscriptionPipeline: @unchecked Sendable {
         }
 
         var out = header + "\n\n"
-        if paragraphs.isEmpty { out += "_Речь не обнаружена._\n" }
+        if paragraphs.isEmpty { out += "_Речь не обнаружена._\n\n" }
+        func pauseLine(_ p: (start: Double, end: Double)) -> String {
+            let end = p.end.isFinite ? "–\(timestamp(p.end))" : ""
+            return "_[\(timestamp(p.start))\(end)] Пауза: не записывалось._\n\n"
+        }
         for p in paragraphs {
+            while let first = pauses.first, first.start <= p.start { out += pauseLine(pauses.removeFirst()) }
             out += "**[\(timestamp(p.start))] \(p.speaker):** \(p.text)\n\n"
         }
+        for p in pauses { out += pauseLine(p) }
         return out
     }
 
@@ -285,7 +303,8 @@ final class TranscriptionPipeline: @unchecked Sendable {
 
 /// Simple energy-based voice activity detection with an adaptive noise floor.
 enum SpeechDetector {
-    static func segments(_ samples: [Float], sampleRate: Double) -> [Range<Int>] {
+    static func segments(_ samples: [Float], sampleRate: Double,
+                         pauses: [(start: Double, end: Double)] = []) -> [Range<Int>] {
         let frame = Int(sampleRate * 0.03)
         let frameCount = samples.count / frame
         guard frameCount > 0 else { return [] }
@@ -298,7 +317,13 @@ enum SpeechDetector {
                 db[f] = 10 * log10(max(sum / Float(frame), 1e-10))
             }
         }
-        let sorted = db.sorted()
+        // Silence inside pauses is not background noise: counting it would drag the floor down and turn
+        // the room noise into "speech". Only pauses are excluded; other zeros keep the usual floor.
+        let outside = db.enumerated().filter { f, _ in
+            let t = (Double(f) + 0.5) * 0.03
+            return !pauses.contains { t >= $0.start - 0.5 && t < $0.end + 1 }
+        }.map(\.element).sorted()
+        let sorted = outside.isEmpty ? db.sorted() : outside
         let noiseFloor = sorted[Int(Double(sorted.count) * 0.2)]
         // Cap the threshold so near-continuous speech is not mistaken for the noise floor.
         let threshold = min(max(noiseFloor + 10, -55), -40)

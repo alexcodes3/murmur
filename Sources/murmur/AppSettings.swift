@@ -48,6 +48,9 @@ struct HotKeyCombo: Codable, Equatable {
     static let defaultCombo = HotKeyCombo(keyCode: UInt32(kVK_ANSI_R),
                                           carbonModifiers: UInt32(controlKey | optionKey),
                                           display: "⌃⌥R")
+    static let pauseCombo = HotKeyCombo(keyCode: UInt32(kVK_ANSI_P),
+                                        carbonModifiers: UInt32(controlKey | optionKey),
+                                        display: "⌃⌥P")
 }
 
 @MainActor
@@ -64,6 +67,7 @@ final class AppSettings: ObservableObject {
     @Published var startDelay: Double { didSet { defaults.set(startDelay, forKey: "startDelay") } }
     @Published var stopDelay: Double { didSet { defaults.set(stopDelay, forKey: "stopDelay") } }
     @Published var minDuration: Double { didSet { defaults.set(minDuration, forKey: "minDuration") } }
+    @Published var manualEndsWithCall: Bool { didSet { defaults.set(manualEndsWithCall, forKey: "manualEndsWithCall") } }
     @Published var ignoreList: String { didSet { defaults.set(ignoreList, forKey: "ignoreList") } }
     @Published var playSounds: Bool { didSet { defaults.set(playSounds, forKey: "playSounds") } }
     @Published var autoTranscribe: Bool { didSet { defaults.set(autoTranscribe, forKey: "autoTranscribe") } }
@@ -87,6 +91,7 @@ final class AppSettings: ObservableObject {
             "startDelay": 3.0,
             "stopDelay": 15.0,
             "minDuration": 30.0,
+            "manualEndsWithCall": false,
             "ignoreList": "com.pais.handy",
             "playSounds": true,
             "autoTranscribe": true,
@@ -97,6 +102,7 @@ final class AppSettings: ObservableObject {
         startDelay = defaults.double(forKey: "startDelay")
         stopDelay = defaults.double(forKey: "stopDelay")
         minDuration = defaults.double(forKey: "minDuration")
+        manualEndsWithCall = defaults.bool(forKey: "manualEndsWithCall")
         ignoreList = defaults.string(forKey: "ignoreList")!
         playSounds = defaults.bool(forKey: "playSounds")
         autoTranscribe = defaults.bool(forKey: "autoTranscribe")
@@ -106,6 +112,14 @@ final class AppSettings: ObservableObject {
         } else {
             hotKey = .defaultCombo
         }
+    }
+
+    /// ⌃⌥P could not be registered for the current recording (registration failed): menu only.
+    var pauseKeyFailed = false
+
+    /// The user's recording hotkey is the pause combo: pause then has no hotkey (menu only).
+    var pauseKeyTaken: Bool {
+        hotKey?.keyCode == HotKeyCombo.pauseCombo.keyCode && hotKey?.carbonModifiers == HotKeyCombo.pauseCombo.carbonModifiers
     }
 
     var outputDir: URL {

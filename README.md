@@ -7,6 +7,8 @@
 - 📝 **Local transcription** via [Handy](https://github.com/cjpais/Handy)'s headless mode (Parakeet / Whisper models on the Apple GPU). The transcript is labelled **Я** (you) / **Собеседники** (others) with timestamps.
 - 🔁 **Echo removal.** Without headphones the mic hears the speakers. Murmur drops mic phrases that repeat what the remote side said at the same moment.
 - ⌨️ **Global hotkey** (default `⌃⌥R`) to start or stop a recording manually.
+- ⏸ **Pause** (menu or `⌃⌥P` while recording). Audio is replaced with silence until you resume, so nothing said meanwhile is stored or transcribed. If the recording ends by itself during a pause (the call drops, the Mac sleeps), an auto recording started within 10 minutes begins paused too. While recording, `⌃⌥P` is taken globally and is not configurable.
+- 🌙 **Sleep.** Closing the lid ends any menu bar recording.
 
 > The UI is in Russian.
 
@@ -26,7 +28,7 @@ Each meeting is a folder in `~/Recordings/Meetings/<date>_<app>/`:
 |---|---|
 | `mic.aac` | your microphone (mono, 48 kHz AAC) |
 | `system.aac` | system output: the other participants (stereo AAC) |
-| `meta.json` | start and end time, apps that used the mic |
+| `meta.json` | start and end time, apps that used the mic, `pauses` (seconds) |
 | `transcript.md` | readable transcript with timestamps and speakers |
 | `transcript.json` | phrase-level segments |
 
@@ -68,12 +70,13 @@ Other commands: `make test`, `make uninstall`. Logs: `tail -f ~/Library/Logs/Mur
 |---|---|
 | 🎙 | waiting for a meeting |
 | 🎙 crossed out | auto-recording is off |
-| 🔴 `12:34` | recording |
+| 🎙 yellow | recording |
+| ⏸ orange | recording is paused |
 | 💬 `42%` | transcribing |
 
 From the menu you can start or stop recording, toggle auto-recording, open the recordings folder, and browse recent recordings. For each recording you can open the transcript, reveal it in Finder, or transcribe it again.
 
-**Settings:** recordings folder, hotkey, start and stop delays, minimum duration (shorter recordings are discarded), ignored apps (bundle IDs), sounds, auto-transcription, Handy path, launch at login.
+**Settings:** recordings folder, hotkey, start and stop delays, minimum duration (shorter recordings are discarded), ignored apps (bundle IDs), sounds, stop manual recordings with the call (off by default), auto-transcription, Handy path, launch at login.
 
 ## CLI
 
@@ -90,7 +93,7 @@ murmur transcribe DIR       # transcribe a recording folder
 ## Notes and limitations
 
 - The other participants are not split per person yet (no diarization). Everyone remote is labelled **Собеседники**.
-- The app is ad-hoc signed. After rebuilding, macOS may ask for permissions again.
+- The app is ad-hoc signed, so after rebuilding macOS may ask for permissions again. To avoid that, create a self-signed code-signing certificate named `Murmur Local Signing` in your login keychain: `make install` uses it if it is there.
 - Murmur ignores Siri / dictation daemons and Handy itself, so dictation does not trigger a recording.
 
 ## License
