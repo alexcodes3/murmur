@@ -34,6 +34,7 @@ struct SettingsView: View {
                 Stepper(value: $settings.minDuration, in: 0...600, step: 10) {
                     LabeledContent("Удалять записи короче", value: "\(Int(settings.minDuration)) с")
                 }
+                Toggle("Останавливать ручную запись вместе со звонком", isOn: $settings.manualEndsWithCall)
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("Игнорировать приложения", text: $settings.ignoreList)
                     Text("Bundle ID через запятую — их использование микрофона не запускает запись.")

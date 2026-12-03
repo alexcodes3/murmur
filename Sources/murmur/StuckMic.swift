@@ -21,6 +21,11 @@ final class QueueProbe: @unchecked Sendable {
     }
 }
 
+struct ManualResume: Codable, Equatable {
+    /// Its call auto-stop was armed (see `AutoStopTracker`).
+    var armed: Bool
+}
+
 /// What Murmur hands to its next instance when it restarts because the mic got stuck in Core Audio (kept in
 /// UserDefaults): recordings still to transcribe or summarize, a pause to carry over, a manual recording to go on with, and the
 /// recent restarts, so that a Core Audio broken system-wide can't make it restart in a loop.
@@ -33,7 +38,7 @@ struct RestartHandoff: Codable, Equatable {
     /// `PauseCarry.since` of the stopped recording, if it ended during a pause.
     var pauseSince: TimeInterval?
     /// The stopped recording was a manual one cut short: the next instance goes on with it.
-    var manual = false
+    var manual: ManualResume?
     /// The user stopped recording this call by hand: no auto recording until the mic is free.
     var suppressAuto = false
     /// A recording was cut for the restart: the next one is its continuation and is kept however short.
