@@ -81,6 +81,19 @@ enum AudioProcesses {
         }
     }
 
+    /// Is any other process playing audio right now?
+    static func anyOutputRunning() -> Bool {
+        guard let ids = try? readArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) else {
+            return false
+        }
+        let me = getpid()
+        return ids.contains { id in
+            let pid: pid_t = (try? readValue(id, kAudioProcessPropertyPID, default: pid_t(0))) ?? 0
+            let running: UInt32 = (try? readValue(id, kAudioProcessPropertyIsRunningOutput, default: UInt32(0))) ?? 0
+            return running != 0 && pid != me
+        }
+    }
+
     static let ownBundleID = Bundle.main.bundleIdentifier ?? "com.dreamx.murmur"
 
     static func processName(_ pid: pid_t) -> String {

@@ -8,6 +8,8 @@
 - 🧠 **Meeting notes.** After transcription an LLM agent from your existing subscription ([GitHub Copilot CLI](https://github.com/github/copilot-cli) or [Claude Code](https://www.anthropic.com/claude-code)) writes `summary.md`: summary, participants, decisions, *who owes what to whom*, your own tasks and open questions.
 - 🔁 **Echo removal.** Without headphones the mic hears the speakers. Murmur drops mic phrases that repeat what the remote side said at the same moment.
 - ⌨️ **Global hotkey** (default `⌃⌥R`) to start or stop a recording manually.
+- ⏸ **Pause** (menu or `⌃⌥P` while recording). Audio is replaced with silence until you resume, so nothing said meanwhile is stored or transcribed. If the recording ends by itself during a pause (the call drops, the Mac sleeps), an auto recording started within 10 minutes begins paused too. While recording, `⌃⌥P` is taken globally and is not configurable.
+- 🌙 **Sleep.** Closing the lid ends any menu bar recording.
 
 > The UI is in Russian.
 
@@ -29,7 +31,7 @@ Each meeting is a folder in `~/Recordings/Meetings/<date>_<app>/`:
 |---|---|
 | `mic.aac` | your microphone (mono, 48 kHz AAC) |
 | `system.aac` | system output: the other participants (stereo AAC) |
-| `meta.json` | start and end time, apps that used the mic |
+| `meta.json` | start and end time, apps that used the mic, `pauses` (seconds) |
 | `transcript.md` | readable transcript with timestamps and speakers |
 | `transcript.json` | phrase-level segments |
 | `summary.md` | summary, decisions, action items (who owes what), your tasks |
@@ -77,6 +79,7 @@ Other commands: `make test`, `make uninstall`. Logs: `tail -f ~/Library/Logs/Mur
 | 🎙 | waiting for a meeting |
 | 🎙 crossed out | auto-recording is off |
 | 🔴 `12:34` | recording |
+| ⏸ orange | recording is paused |
 | 💬 `42%` | transcribing |
 
 From the menu you can start or stop recording, toggle auto-recording, open the recordings folder, and browse recent recordings. For each recording you can open the notes or the transcript, rebuild the notes, reveal it in Finder, or transcribe it again.

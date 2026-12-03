@@ -85,7 +85,17 @@ MainActor.assumeIsolated {
 
     default:
         let bundleID = Bundle.main.bundleIdentifier ?? "com.dreamx.murmur"
-        if NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).count > 1 {
+        let me = ProcessInfo.processInfo.processIdentifier
+        func others() -> [NSRunningApplication] {
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != me && kill($0.processIdentifier, 0) == 0 }  // dead ones may still be listed
+        }
+        // Right after a restart because of a stuck mic the old instance may still be exiting: give it time.
+        if UserDefaults.standard.data(forKey: RestartHandoff.key) != nil {
+            let deadline = Date().addingTimeInterval(10)
+            while !others().isEmpty, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+        }
+        if !others().isEmpty {
             log("Murmur is already running")
             exit(0)
         }
