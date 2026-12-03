@@ -67,10 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         enableLaunchAtLoginOnFirstRun()
         if let handoff = RestartHandoff.take(from: .standard, now: hostNow()) {
             let fresh = handoff.isFresh(now: hostNow())
-            log("restarted because the mic got stuck: \(handoff.transcribe.count) recording(s) to transcribe"
-                + (handoff.pauseSince != nil ? ", pause carried over" : "")
-                + (handoff.manual != nil && fresh ? ", manual recording goes on" : "")
-                + (handoff.suppressAuto ? ", this call stays unrecorded" : ""))
+            var notes = ["\(handoff.transcribe.count) recording(s) to transcribe"]
+            if handoff.pauseSince != nil { notes.append("pause carried over") }
+            if handoff.manual != nil && fresh { notes.append("manual recording goes on") }
+            if handoff.suppressAuto { notes.append("this call stays unrecorded") }
+            log("restarted because the mic got stuck: " + notes.joined(separator: ", "))
             stuckRestarts = handoff.restarts
             for path in handoff.transcribe { transcriber.enqueue(URL(fileURLWithPath: path)) }
             recorder.restoreAfterRestart(pauseSince: handoff.pauseSince, manual: fresh ? handoff.manual : nil,
