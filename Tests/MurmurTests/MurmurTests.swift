@@ -403,7 +403,11 @@ final class ReviewRegressionTests: XCTestCase {
     func testShortSpeechBetweenPausesIsFound() {
         let rate = 16_000.0
         let zeros = [Float](repeating: 0, count: Int(5 * rate))
-        let speech = (0..<Int(0.9 * rate)).map { 0.3 * sin(Float($0) * 2 * .pi * 220 / Float(rate)) }
+        // Types spelled out: without them the Swift compiler of the macos-15 CI runner gives up type-checking this line.
+        let speech: [Float] = (0..<Int(0.9 * rate)).map { (i: Int) -> Float in
+            let phase: Float = Float(i) * 2 * Float.pi * 220 / Float(rate)
+            return 0.3 * sin(phase)
+        }
         let audio = zeros + speech + zeros
         let pauses: [(start: Double, end: Double)] = [(0, 5), (5.9, .infinity)]
         XCTAssertEqual(SpeechDetector.segments(audio, sampleRate: rate, pauses: pauses).count, 1)
