@@ -2,6 +2,11 @@ import AVFoundation
 import XCTest
 @testable import murmur
 
+private let me = TranscriptionPipeline.meLabel
+private let others = TranscriptionPipeline.othersLabel
+private let pauseWord = tr("Пауза", "Paused")
+private let pauseLine = tr("Пауза: не записывалось._", "Paused: nothing recorded._")
+
 final class SpeechDetectorTests: XCTestCase {
     private let rate = 16_000.0
 
@@ -58,19 +63,19 @@ final class TranscriptTests: XCTestCase {
 
     func testEchoOfRemoteSpeechIsRemovedFromMic() {
         let segments = [
-            seg("Собеседники", 1, 5, "Давайте обсудим план релиза на следующую неделю."),
-            seg("Я", 1.2, 5.1, "Давайте обсудим план релиза на следующую неделю"),
-            seg("Я", 7, 9, "Я подготовлю презентацию к пятнице."),
+            seg(others, 1, 5, "Давайте обсудим план релиза на следующую неделю."),
+            seg(me, 1.2, 5.1, "Давайте обсудим план релиза на следующую неделю"),
+            seg(me, 7, 9, "Я подготовлю презентацию к пятнице."),
         ]
         let result = TranscriptionPipeline.removeEcho(segments)
-        XCTAssertEqual(result.map(\.speaker), ["Собеседники", "Я"])
+        XCTAssertEqual(result.map(\.speaker), [others, me])
         XCTAssertEqual(result.last?.text, "Я подготовлю презентацию к пятнице.")
     }
 
     func testSameWordsAtDifferentTimeAreKept() {
         let segments = [
-            seg("Собеседники", 1, 3, "Согласен, давайте так и сделаем."),
-            seg("Я", 20, 22, "Согласен, давайте так и сделаем."),
+            seg(others, 1, 3, "Согласен, давайте так и сделаем."),
+            seg(me, 20, 22, "Согласен, давайте так и сделаем."),
         ]
         XCTAssertEqual(TranscriptionPipeline.removeEcho(segments).count, 2)
     }
@@ -81,15 +86,15 @@ final class TranscriptTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
 
         let md = TranscriptionPipeline.markdown([
-            seg("Я", 0, 2, "Привет."),
-            seg("Я", 3, 5, "Начнём?"),
-            seg("Собеседники", 6, 8, "Да."),
-            seg("Я", 3700, 3702, "Пока."),
+            seg(me, 0, 2, "Привет."),
+            seg(me, 3, 5, "Начнём?"),
+            seg(others, 6, 8, "Да."),
+            seg(me, 3700, 3702, "Пока."),
         ], folder: folder)
 
-        XCTAssertTrue(md.contains("**[00:00:00] Я:** Привет. Начнём?"))
-        XCTAssertTrue(md.contains("**[00:00:06] Собеседники:** Да."))
-        XCTAssertTrue(md.contains("**[01:01:40] Я:** Пока."))
+        XCTAssertTrue(md.contains("**[00:00:00] \(me):** Привет. Начнём?"))
+        XCTAssertTrue(md.contains("**[00:00:06] \(others):** Да."))
+        XCTAssertTrue(md.contains("**[01:01:40] \(me):** Пока."))
     }
 
     func testMarkdownMarksPauses() throws {
@@ -98,9 +103,9 @@ final class TranscriptTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let meta: [String: Any] = ["apps": ["manual"], "pauses": [["start": 10, "end": 70], ["start": 200]]]
         try JSONSerialization.data(withJSONObject: meta).write(to: folder.appendingPathComponent("meta.json"))
-        let md = TranscriptionPipeline.markdown([seg("Я", 0, 5, "До."), seg("Я", 80, 85, "После.")], folder: folder)
-        let before = md.range(of: "До.")!, pause = md.range(of: "_[00:00:10–00:01:10] Пауза: не записывалось._")!
-        let after = md.range(of: "После.")!, open = md.range(of: "_[00:03:20] Пауза")!
+        let md = TranscriptionPipeline.markdown([seg(me, 0, 5, "До."), seg(me, 80, 85, "После.")], folder: folder)
+        let before = md.range(of: "До.")!, pause = md.range(of: "_[00:00:10–00:01:10] " + pauseLine)!
+        let after = md.range(of: "После.")!, open = md.range(of: "_[00:03:20] " + pauseWord)!
         XCTAssertTrue(before.lowerBound < pause.lowerBound && pause.lowerBound < after.lowerBound && after.lowerBound < open.lowerBound)
     }
 
@@ -334,11 +339,11 @@ final class PauseAndSpeechDetectorTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["apps": ["manual"], "pauses": [["start": 10.9, "end": 11.8]]])
             .write(to: folder.appendingPathComponent("meta.json"))
         let md = TranscriptionPipeline.markdown([
-            TranscriptSegment(speaker: "Я", start: 5, end: 10.8, text: "До."),
-            TranscriptSegment(speaker: "Я", start: 12, end: 15, text: "После."),
+            TranscriptSegment(speaker: me, start: 5, end: 10.8, text: "До."),
+            TranscriptSegment(speaker: me, start: 12, end: 15, text: "После."),
         ], folder: folder)
-        XCTAssertTrue(md.range(of: "До.")!.lowerBound < md.range(of: "Пауза")!.lowerBound)
-        XCTAssertTrue(md.range(of: "Пауза")!.lowerBound < md.range(of: "После.")!.lowerBound)
+        XCTAssertTrue(md.range(of: "До.")!.lowerBound < md.range(of: pauseWord)!.lowerBound)
+        XCTAssertTrue(md.range(of: pauseWord)!.lowerBound < md.range(of: "После.")!.lowerBound)
     }
 }
 
@@ -504,9 +509,9 @@ final class WhisperPauseTests: XCTestCase {
         XCTAssertEqual(segments.first?.start ?? -1, 0, accuracy: 1)
         XCTAssertEqual(segments.last?.start ?? -1, 70, accuracy: 1.5)
         let md = try String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)
-        let lines = md.components(separatedBy: "\n").filter { $0.contains("фраза") || $0.contains("Пауза") }
+        let lines = md.components(separatedBy: "\n").filter { $0.contains("фраза") || $0.contains(pauseWord) }
         XCTAssertEqual(lines.count, 3)
-        XCTAssertTrue(lines.count == 3 && lines[1].contains("Пауза"))
+        XCTAssertTrue(lines.count == 3 && lines[1].contains(pauseWord))
     }
 }
 
@@ -613,5 +618,56 @@ final class RestartHandoffTests: XCTestCase {
         XCTAssertFalse(RestartHandoff.mayRestart(after: [900, 950], now: 1000))
         XCTAssertTrue(RestartHandoff.mayRestart(after: [100, 950], now: 1000), "old restarts don't count")
         XCTAssertTrue(RestartHandoff.mayRestart(after: [5000, 950], now: 1000), "restarts from before a reboot don't count")
+    }
+}
+
+final class SkillInstallerTests: XCTestCase {
+    func testInstallUpdateAndRemove() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("skill-\(UUID().uuidString)")
+        let home = tmp.appendingPathComponent("home")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let source = tmp.appendingPathComponent("SKILL.md")
+        try "v1".write(to: source, atomically: true, encoding: .utf8)
+
+        let installer = SkillInstaller(source: source, home: home)
+        let codex = try XCTUnwrap(installer.availableTargets.first { $0.name == "Codex" })
+        XCTAssertFalse(installer.availableTargets.contains { $0.name == "Claude Code" })
+        XCTAssertEqual(installer.state(codex), .notInstalled)
+
+        try installer.install(codex)
+        XCTAssertEqual(installer.state(codex), .upToDate)
+        let installed = home.appendingPathComponent(".codex/skills/murmur-meeting-notes/SKILL.md")
+        XCTAssertEqual(try String(contentsOf: installed, encoding: .utf8), "v1")
+
+        try "v2".write(to: source, atomically: true, encoding: .utf8)
+        XCTAssertEqual(installer.state(codex), .outdated)
+        try installer.install(codex)
+        XCTAssertEqual(installer.state(codex), .upToDate)
+
+        try installer.uninstall(codex)
+        XCTAssertEqual(installer.state(codex), .notInstalled)
+    }
+}
+
+final class L10nTests: XCTestCase {
+    func testInAppChoiceOverridesSystem() {
+        let old = UserDefaults.standard.object(forKey: L10n.defaultsKey)
+        defer { UserDefaults.standard.set(old, forKey: L10n.defaultsKey) }
+        guard ProcessInfo.processInfo.environment["MURMUR_LANG"] == nil else { return }
+        UserDefaults.standard.set("ru", forKey: L10n.defaultsKey)
+        XCTAssertEqual(L10n.language, "ru")
+        UserDefaults.standard.set("en", forKey: L10n.defaultsKey)
+        XCTAssertEqual(L10n.language, "en")
+        UserDefaults.standard.set("system", forKey: L10n.defaultsKey)
+        XCTAssertEqual(L10n.language, L10n.resolve(Locale.preferredLanguages))
+    }
+
+    func testFollowsSystemPriorityAndFallsBackToEnglish() {
+        XCTAssertEqual(L10n.resolve(["ru-RU", "en-US"]), "ru")
+        XCTAssertEqual(L10n.resolve(["en-GB", "ru"]), "en")
+        XCTAssertEqual(L10n.resolve(["de-DE", "ru-RU"]), "ru")
+        XCTAssertEqual(L10n.resolve(["de-DE", "fr"]), "en")
+        XCTAssertEqual(L10n.resolve([]), "en")
     }
 }

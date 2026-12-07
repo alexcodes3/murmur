@@ -6,6 +6,10 @@ import UserNotifications
 @MainActor
 final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
     enum Job { case transcribe, summarize }
+    enum Stage {
+        static var transcription: String { tr("Расшифровка", "Transcription") }
+        static var summary: String { tr("Саммари", "Summary") }
+    }
 
     private(set) var current: URL?
     private var currentJob = Job.transcribe
@@ -58,7 +62,7 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
         let summarizer = job == .summarize || settings.autoSummarize ? settings.makeSummarizer() : nil
         self.pipeline = pipeline
         self.summarizer = summarizer
-        setStage(pipeline != nil ? "Расшифровка" : "Саммари", 0)
+        setStage(pipeline != nil ? Stage.transcription : Stage.summary, 0)
         log("\(pipeline != nil ? "transcribing" : "summarizing") \(folder.lastPathComponent)")
 
         worker.async { [weak self] in
@@ -68,11 +72,11 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
             }
             var transcript: Result<URL, Error>?
             if let pipeline {
-                transcript = Result { try pipeline.run(folder: folder) { report("Расшифровка", $0) } }
+                transcript = Result { try pipeline.run(folder: folder) { report(Stage.transcription, $0) } }
             }
             var summary: Result<URL, Error>?
             if let summarizer, (try? transcript?.get()) != nil || transcript == nil {
-                report("Саммари", 0)
+                report(Stage.summary, 0)
                 summary = Result { try summarizer.run(folder: folder) }
             }
             let seconds = Date().timeIntervalSince(started)
@@ -88,7 +92,7 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
         if case let .failure(error)? = transcript {
             if error is CancellationError { log("transcription cancelled: \(name)") } else {
                 log("transcription failed for \(name): \(error)")
-                notify(title: "Ошибка расшифровки", body: "\(error)", file: nil)
+                notify(title: tr("Ошибка расшифровки", "Transcription failed"), body: "\(error)", file: nil)
             }
         } else if case let .success(md)? = transcript {
             log("transcript ready: \(md.path)")
@@ -102,13 +106,13 @@ final class TranscriptionQueue: NSObject, UNUserNotificationCenterDelegate {
             log("summary cancelled: \(name)")
         case let .failure(error)?:
             log("summary failed for \(name): \(error)")
-            notify(title: "Ошибка саммари", body: "\(error)", file: nil)
+            notify(title: tr("Ошибка саммари", "Summary failed"), body: "\(error)", file: nil)
         case nil:
             break
         }
         if let done {
             log("done in \(Int(seconds))s: \(name)")
-            let title = done.lastPathComponent == "summary.md" ? "Итоги встречи готовы" : "Расшифровка готова"
+            let title = done.lastPathComponent == "summary.md" ? tr("Итоги встречи готовы", "Meeting notes are ready") : tr("Расшифровка готова", "Transcript is ready")
             notify(title: title, body: name, file: done)
         }
         current = nil

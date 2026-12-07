@@ -4,14 +4,15 @@
 
 - 🎙 **Auto-records meetings.** When any app starts using the microphone (Zoom, Google Meet, Telegram, Яндекс Телемост, SaluteJazz, …), Murmur starts recording. When the mic is released, it stops.
 - 🎧 **Two clean tracks.** It records your microphone and the system audio (the other participants) separately via a Core Audio process tap. You don't need BlackHole or other virtual devices, and volume control keeps working.
-- 📝 **Local transcription** via [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`large-v3-turbo` on the Apple GPU), or optionally [Handy](https://github.com/cjpais/Handy). The transcript is labelled **Я** (you) / **Собеседники** (others) with timestamps.
-- 🧠 **Meeting notes.** After transcription an LLM agent from your existing subscription ([GitHub Copilot CLI](https://github.com/github/copilot-cli) or [Claude Code](https://www.anthropic.com/claude-code)) writes `summary.md`: summary, participants, decisions, *who owes what to whom*, your own tasks and open questions.
+- 📝 **Local transcription** via [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`large-v3-turbo` on the Apple GPU), or optionally [Handy](https://github.com/cjpais/Handy). The transcript is labelled **Me** / **Others** (**Я** / **Собеседники** in Russian) with timestamps.
+- 🧠 **Meeting notes.** After transcription an LLM agent from your existing subscription ([GitHub Copilot CLI](https://github.com/github/copilot-cli), [Claude Code](https://www.anthropic.com/claude-code), Codex, pi, oh-my-pi or Qwen Code) writes `summary.md`: summary, participants, decisions, *who owes what to whom*, your own tasks and open questions.
 - 🔁 **Echo removal.** Without headphones the mic hears the speakers. Murmur drops mic phrases that repeat what the remote side said at the same moment.
 - ⌨️ **Global hotkey** (default `⌃⌥R`) to start or stop a recording manually.
 - ⏸ **Pause** (menu or `⌃⌥P` while recording). Audio is replaced with silence until you resume, so nothing said meanwhile is stored or transcribed. If the recording ends by itself during a pause (the call drops, the Mac sleeps), an auto recording started within 10 minutes begins paused too. While recording, `⌃⌥P` is taken globally and is not configurable.
+- 🛟 **Resilient.** Recording continues through device changes and capture failures, and Murmur recovers when the mic engine gets stuck in Core Audio.
 - 🌙 **Sleep.** Closing the lid ends any menu bar recording.
 
-> The UI is in Russian.
+> The UI is in English and Russian: Settings → "App language" chooses one; by default Murmur follows your macOS language order (System Settings → General → Language & Region) and falls back to English. Meeting notes are written in the same language. Transcripts use the same language for their header and speaker labels (**Me** / **Others** or **Я** / **Собеседники**).
 
 ## How it works
 
@@ -71,6 +72,10 @@ On the first recording macOS asks for **Microphone** and **System Audio Recordin
 Murmur adds itself to login items on first launch. You can turn this off in Settings.
 
 Other commands: `make test`, `make uninstall`. Logs: `tail -f ~/Library/Logs/Murmur.log`.
+
+## Agent skill
+
+`skills/murmur-meeting-notes/SKILL.md` is a portable [Agent Skill](https://agentskills.io) with the same notes format as the built-in prompt. Settings → "Скилл для агентов" installs or updates it for the agents found on your Mac. You can also copy or symlink the folder into the skills directory of Claude Code, Copilot, Codex, Gemini CLI or Cursor. Agents without skills support (pi, omp, qwen) can read it as a plain Markdown prompt.
 
 ## Menu bar
 

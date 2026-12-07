@@ -16,10 +16,10 @@ enum TranscriptionError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
-        case let .toolNotFound(path): return "не найден: \(path)"
-        case let .noAudio(url): return "нет аудио в \(url.path)"
-        case let .toolFailed(msg): return "распознавание завершилось с ошибкой: \(msg)"
-        case let .modelDownloadFailed(msg): return "не удалось скачать модель: \(msg)"
+        case let .toolNotFound(path): return tr("не найден: \(path)", "not found: \(path)")
+        case let .noAudio(url): return tr("нет аудио в \(url.path)", "no audio in \(url.path)")
+        case let .toolFailed(msg): return tr("распознавание завершилось с ошибкой: \(msg)", "transcription failed: \(msg)")
+        case let .modelDownloadFailed(msg): return tr("не удалось скачать модель: \(msg)", "could not download the model: \(msg)")
         }
     }
 }
@@ -35,7 +35,11 @@ enum TranscriptionEngine: Sendable {
 final class TranscriptionPipeline: @unchecked Sendable {
     static let sampleRate = 16_000.0
     /// Speaker label and candidate file names (`.aac` is current, `.m4a` is from older versions).
-    static let tracks = [("Я", ["mic.aac", "mic.m4a"]), ("Собеседники", ["system.aac", "system.m4a"])]
+    static var meLabel: String { tr("Я", "Me") }
+    static var othersLabel: String { tr("Собеседники", "Others") }
+    static var tracks: [(String, [String])] {
+        [(meLabel, ["mic.aac", "mic.m4a"]), (othersLabel, ["system.aac", "system.m4a"])]
+    }
     static let defaultModelURL = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin")!
 
     let engine: TranscriptionEngine
@@ -183,7 +187,7 @@ final class TranscriptionPipeline: @unchecked Sendable {
         let raw = String(decoding: try Data(contentsOf: jsonURL), as: UTF8.self)
         guard let obj = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               let items = obj["transcription"] as? [[String: Any]] else {
-            throw TranscriptionError.toolFailed("непонятный JSON от whisper-cli")
+            throw TranscriptionError.toolFailed(tr("непонятный JSON от whisper-cli", "unexpected JSON from whisper-cli"))
         }
         return items.compactMap { item in
             guard let text = (item["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -409,18 +413,18 @@ final class TranscriptionPipeline: @unchecked Sendable {
     }
 
     static func markdown(_ segments: [TranscriptSegment], folder: URL) -> String {
-        var header = "# Встреча"
+        var header = tr("# Встреча", "# Meeting")
         if let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
            let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let f = DateFormatter()
-            f.locale = Locale(identifier: "ru_RU")
+            f.locale = Locale(identifier: tr("ru_RU", "en_US"))
             f.dateFormat = "d MMMM yyyy, HH:mm"
             if let started = (meta["started_at"] as? String).flatMap(ISO8601DateFormatter().date(from:)) {
                 header += " — \(f.string(from: started))"
             }
             let apps = (meta["apps"] as? [String] ?? []).filter { $0 != "manual" }
             if !apps.isEmpty { header += " · \(apps.joined(separator: ", "))" }
-            if let d = meta["duration_sec"] as? Int { header += " · \(max(1, d / 60)) мин" }
+            if let d = meta["duration_sec"] as? Int { header += " · \(max(1, d / 60)) " + tr("мин", "min") }
         }
 
         var pauses = Self.pauses(in: folder)
@@ -438,10 +442,10 @@ final class TranscriptionPipeline: @unchecked Sendable {
         }
 
         var out = header + "\n\n"
-        if paragraphs.isEmpty { out += "_Речь не обнаружена._\n" + (pauses.isEmpty ? "" : "\n") }
+        if paragraphs.isEmpty { out += tr("_Речь не обнаружена._\n", "_No speech detected._\n") + (pauses.isEmpty ? "" : "\n") }
         func pauseLine(_ p: (start: Double, end: Double)) -> String {
             let end = p.end.isFinite ? "–\(timestamp(p.end))" : ""
-            return "_[\(timestamp(p.start))\(end)] Пауза: не записывалось._\n\n"
+            return tr("_[\(timestamp(p.start))\(end)] Пауза: не записывалось._\n\n", "_[\(timestamp(p.start))\(end)] Paused: nothing recorded._\n\n")
         }
         for p in paragraphs {
             while let first = pauses.first, first.start <= p.start { out += pauseLine(pauses.removeFirst()) }

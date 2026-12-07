@@ -73,6 +73,8 @@ final class AppSettings: ObservableObject {
     @Published var autoTranscribe: Bool { didSet { defaults.set(autoTranscribe, forKey: "autoTranscribe") } }
     @Published var handyPath: String { didSet { defaults.set(handyPath, forKey: "handyPath") } }
     /// "whisper" or "handy".
+    /// "system", "ru" or "en".
+    @Published var appLanguage: String { didSet { defaults.set(appLanguage, forKey: L10n.defaultsKey) } }
     @Published var engine: String { didSet { defaults.set(engine, forKey: "engine") } }
     @Published var whisperPath: String { didSet { defaults.set(whisperPath, forKey: "whisperPath") } }
     @Published var whisperModel: String { didSet { defaults.set(whisperModel, forKey: "whisperModel") } }
@@ -107,6 +109,7 @@ final class AppSettings: ObservableObject {
             "autoTranscribe": true,
             "handyPath": "/Applications/Handy.app/Contents/MacOS/handy",
             "engine": "whisper",
+            L10n.defaultsKey: "system",
             "whisperPath": ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"]
                 .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/opt/homebrew/bin/whisper-cli",
             "whisperModel": "~/Library/Application Support/Murmur/models/ggml-large-v3-turbo-q5_0.bin",
@@ -125,6 +128,7 @@ final class AppSettings: ObservableObject {
         playSounds = defaults.bool(forKey: "playSounds")
         autoTranscribe = defaults.bool(forKey: "autoTranscribe")
         handyPath = defaults.string(forKey: "handyPath")!
+        appLanguage = defaults.string(forKey: L10n.defaultsKey)!
         engine = defaults.string(forKey: "engine")!
         whisperPath = defaults.string(forKey: "whisperPath")!
         whisperModel = defaults.string(forKey: "whisperModel")!

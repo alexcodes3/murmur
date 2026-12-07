@@ -14,6 +14,11 @@ sleep 1
 mkdir -p "$APP/Contents/MacOS"
 cp .build/release/murmur "$APP/Contents/MacOS/murmur"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+cp -R Resources/en.lproj Resources/ru.lproj "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/skills"
+rm -rf "$APP/Contents/Resources/skills/murmur-meeting-notes"
+cp -R skills/murmur-meeting-notes "$APP/Contents/Resources/skills/"
 codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
 
 open "$APP"
