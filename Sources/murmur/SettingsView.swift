@@ -68,6 +68,8 @@ struct SettingsView: View {
                     LabeledContent(tr("Удалять записи короче", "Discard recordings shorter than"), value: tr("\(Int(settings.minDuration)) с", "\(Int(settings.minDuration)) s"))
                 }
                 Toggle(tr("Останавливать ручную запись вместе со звонком", "Stop manual recording when the call ends"), isOn: $settings.manualEndsWithCall)
+                Text(tr("Предупреждайте участников вслух, что встреча записывается. Ответственность за запись и хранение лежит на вас, Murmur её не несёт.", "Tell participants out loud that the meeting is recorded. You are responsible for the recording and its storage; Murmur accepts no liability."))
+                    .font(.caption).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 4) {
                     TextField(tr("Игнорировать приложения", "Ignored apps"), text: $settings.ignoreList)
                     Text(tr("Bundle ID через запятую — их использование микрофона не запускает запись.", "Comma-separated bundle IDs. These apps using the microphone will not start a recording."))

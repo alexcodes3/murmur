@@ -110,6 +110,10 @@ murmur summarize DIR        # summary.md from transcript.md
 - The app is ad-hoc signed. After rebuilding, macOS may ask for permissions again.
 - Murmur ignores Siri / dictation daemons and Handy itself, so dictation does not trigger a recording.
 
+## Recording consent and responsibility
+
+Recording a conversation can require the consent of everyone in it, and the rules differ by country and employer. **Tell the other participants out loud that the meeting is being recorded and transcribed, and get their agreement.** Murmur records automatically, so the responsibility for warning people and for how recordings, transcripts and notes are stored and shared lies entirely with you. The authors and contributors of Murmur accept no liability for its use (see the [license](LICENSE)).
+
 ## License
 
 [MIT](LICENSE)
