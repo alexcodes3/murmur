@@ -83,7 +83,7 @@ Other commands: `make test`, `make uninstall`. Logs: `tail -f ~/Library/Logs/Mur
 |---|---|
 | 🎙 | waiting for a meeting |
 | 🎙 crossed out | auto-recording is off |
-| 🎙 yellow | recording |
+| 🎙 yellow (icon, color and timer are configurable) | recording |
 | ⏸ orange | recording is paused |
 | 💬 `42%` | transcribing |
 

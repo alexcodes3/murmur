@@ -69,6 +69,11 @@ final class AppSettings: ObservableObject {
     @Published var minDuration: Double { didSet { defaults.set(minDuration, forKey: "minDuration") } }
     @Published var manualEndsWithCall: Bool { didSet { defaults.set(manualEndsWithCall, forKey: "manualEndsWithCall") } }
     @Published var ignoreList: String { didSet { defaults.set(ignoreList, forKey: "ignoreList") } }
+    /// Menu bar icon while recording: "mic", "dot" or "waveform".
+    @Published var recordingIcon: String { didSet { defaults.set(recordingIcon, forKey: "recordingIcon") } }
+    /// "yellow", "red", "orange", "green", "blue", "pink" or "system" (follows the menu bar's own tint).
+    @Published var recordingColor: String { didSet { defaults.set(recordingColor, forKey: "recordingColor") } }
+    @Published var showTimer: Bool { didSet { defaults.set(showTimer, forKey: "showTimer") } }
     @Published var playSounds: Bool { didSet { defaults.set(playSounds, forKey: "playSounds") } }
     @Published var autoTranscribe: Bool { didSet { defaults.set(autoTranscribe, forKey: "autoTranscribe") } }
     @Published var handyPath: String { didSet { defaults.set(handyPath, forKey: "handyPath") } }
@@ -106,6 +111,9 @@ final class AppSettings: ObservableObject {
             "manualEndsWithCall": false,
             "ignoreList": "com.pais.handy",
             "playSounds": true,
+            "recordingIcon": "mic",
+            "recordingColor": "yellow",
+            "showTimer": false,
             "autoTranscribe": true,
             "handyPath": "/Applications/Handy.app/Contents/MacOS/handy",
             "engine": "whisper",
@@ -126,6 +134,9 @@ final class AppSettings: ObservableObject {
         manualEndsWithCall = defaults.bool(forKey: "manualEndsWithCall")
         ignoreList = defaults.string(forKey: "ignoreList")!
         playSounds = defaults.bool(forKey: "playSounds")
+        recordingIcon = defaults.string(forKey: "recordingIcon")!
+        recordingColor = defaults.string(forKey: "recordingColor")!
+        showTimer = defaults.bool(forKey: "showTimer")
         autoTranscribe = defaults.bool(forKey: "autoTranscribe")
         handyPath = defaults.string(forKey: "handyPath")!
         appLanguage = defaults.string(forKey: L10n.defaultsKey)!

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 @MainActor
@@ -9,6 +10,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let settings: AppSettings
     private let openSettings: () -> Void
     private let menu = NSMenu()
+    private var settingsObserver: AnyCancellable?
 
     init(recorder: RecorderController, transcriber: TranscriptionQueue, settings: AppSettings,
          openSettings: @escaping () -> Void) {
@@ -20,8 +22,23 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         statusItem.button?.imagePosition = .imageLeading
+        // objectWillChange fires before the value is set, so refresh on the next run loop turn.
+        settingsObserver = settings.objectWillChange.sink { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.refresh() } }
+        }
         refresh()
     }
+
+    static let colors: [(id: String, ru: String, en: String, color: NSColor?)] = [
+        ("yellow", "Жёлтый", "Yellow", .systemYellow), ("red", "Красный", "Red", .systemRed),
+        ("orange", "Оранжевый", "Orange", .systemOrange), ("green", "Зелёный", "Green", .systemGreen),
+        ("blue", "Синий", "Blue", .systemBlue), ("pink", "Розовый", "Pink", .systemPink),
+        ("system", "Как у меню-бара", "Same as menu bar", nil),
+    ]
+    static let icons: [(id: String, ru: String, en: String, symbol: String)] = [
+        ("mic", "Микрофон", "Microphone", "mic.fill"), ("dot", "Точка", "Dot", "record.circle.fill"),
+        ("waveform", "Волна", "Waveform", "waveform"),
+    ]
 
     func refresh() {
         guard let button = statusItem.button else { return }
@@ -31,13 +48,23 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 .withSymbolConfiguration(config)
             button.image?.isTemplate = false
             button.title = ""
-        } else if recorder.isRecording {
-            // No timer here: elapsed time is in the menu header.
-            let config = NSImage.SymbolConfiguration(paletteColors: [.systemYellow])
-            button.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: tr("Запись", "Recording"))?
-                .withSymbolConfiguration(config)
-            button.image?.isTemplate = false
-            button.title = ""
+        } else if let session = recorder.session {
+            let symbol = Self.icons.first { $0.id == settings.recordingIcon }?.symbol ?? "mic.fill"
+            let tint = Self.colors.first { $0.id == settings.recordingColor }?.color
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tr("Запись", "Recording"))
+            if let tint {
+                button.image = image?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [tint]))
+                button.image?.isTemplate = false
+            } else {
+                button.image = image
+                button.image?.isTemplate = true
+            }
+            if settings.showTimer {
+                button.title = " " + formatElapsed(Date().timeIntervalSince(session.startedAt))
+                button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            } else {
+                button.title = ""
+            }
         } else if transcriber.isBusy {
             button.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: tr("Расшифровка", "Transcribing"))
             button.image?.isTemplate = true

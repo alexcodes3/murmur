@@ -28,6 +28,13 @@ struct SettingsView: View {
                 LabeledContent(tr("Горячая клавиша", "Hotkey")) {
                     HotKeyRecorder(settings: settings)
                 }
+                Picker(tr("Значок при записи", "Icon while recording"), selection: $settings.recordingIcon) {
+                    ForEach(StatusBarController.icons, id: \.id) { Text(tr($0.ru, $0.en)).tag($0.id) }
+                }
+                Picker(tr("Цвет значка", "Icon color"), selection: $settings.recordingColor) {
+                    ForEach(StatusBarController.colors, id: \.id) { Text(tr($0.ru, $0.en)).tag($0.id) }
+                }
+                Toggle(tr("Показывать таймер рядом со значком", "Show the timer next to the icon"), isOn: $settings.showTimer)
                 Toggle(tr("Звук при начале и конце записи", "Sound when recording starts and stops"), isOn: $settings.playSounds)
             }
 
