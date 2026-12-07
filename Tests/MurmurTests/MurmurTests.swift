@@ -671,3 +671,10 @@ final class L10nTests: XCTestCase {
         XCTAssertEqual(L10n.resolve([]), "en")
     }
 }
+
+final class SummaryLanguageTests: XCTestCase {
+    func testDetectsRussianVersusOtherLanguages() {
+        XCTAssertTrue(Summarizer.isMostlyRussian("# Встреча\n\n**Я** [00:01]: Привет, как дела? OK"))
+        XCTAssertFalse(Summarizer.isMostlyRussian("# Meeting\n\n**Me** [00:01]: Hello, how are you?"))
+    }
+}

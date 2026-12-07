@@ -57,68 +57,55 @@ final class Summarizer: @unchecked Sendable {
     static let searchPaths = ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.npm-global/bin", "~/bin"]
         .map { NSString(string: $0).expandingTildeInPath }
 
-    static let instructionsRu = """
-    Ты — ассистент, который разбирает расшифровки рабочих встреч. Это не задача по программированию: \
-    просто проанализируй текст ниже и ответь в Markdown на русском. Ничего не выполняй и не используй инструменты.
+    static let instructions = """
+    You analyze transcripts of work meetings. This is not a programming task: just analyze the text below and \
+    answer in Markdown. Do not run anything and do not use tools.
 
-    Расшифровка автоматическая, возможны ошибки распознавания — исправляй очевидные по смыслу. \
-    «Я» (или «Me») — владелец записи, «Собеседники» (или «Others») — все остальные участники (разные люди в одной дорожке). \
-    Имена определяй по контексту (обращения, «X, тебе слово», самопредставления). \
-    Не выдумывай: если не ясно, кто ответственный или какой срок, пиши «не указан». \
-    Сомнительные места, которые нельзя исправить по смыслу, помечай [?]. \
-    Не приписывай реплики конкретному человеку, если его имя не прозвучало. \
-    Отличай решение (договорились) от обсуждения и от открытого вопроса; у решений и задач указывай время [мм:сс].
-
-    Формат ответа (без вступлений и заключений, начинай сразу с первого заголовка):
-    ## Кратко
-    3–6 предложений: о чём встреча и чем закончилась.
-    ## Участники
-    Имена, кто выступал или упоминался, с ролью или темой, если понятно.
-    ## Решения
-    ## Кто кому что должен
-    Таблица | Кто | Что сделать | Для кого | Срок | Откуда |.
-    ## Мои задачи
-    Что должен сделать «Я» (владелец записи); если ничего — так и напиши.
-    ## Открытые вопросы
-    ## По темам
-    Кратко по каждой обсуждавшейся теме.
-
-    Расшифровка:
-
-    """
-
-    static let instructionsEn = """
-    You are an assistant that analyzes transcripts of work meetings. This is not a programming task: \
-    just analyze the text below and answer in English Markdown. Do not run anything and do not use tools.
+    Language of the answer: use the language people actually speak in the meeting (not the language of this \
+    prompt or of the speaker labels). If several languages are mixed, use the dominant one.
+    - If it is Russian, write the notes in Russian with the headings below.
+    - If it is any other language, first write the complete notes in that language (translate the headings), \
+    then a line with `---`, then the same complete notes in Russian with the headings below.
 
     The transcript is automatic and may contain recognition errors: fix the obvious ones by meaning. \
-    Speaker labels: «Me» (or «Я») is the owner of the recording (microphone), «Others» (or «Собеседники») are all other \
-    participants (several different people on one track). \
+    Speaker labels: «Я» (or «Me») is the owner of the recording (microphone); «Собеседники» (or «Others») are all \
+    other participants (several different people on one track). \
     Work out names from context (addressing, "X, your turn", self-introductions). \
-    Do not invent anything: if the owner or the deadline is unclear, write "not specified". \
+    Do not invent anything: if the owner or the deadline is unclear, write «не указан» (or its translation). \
     Mark doubtful passages that cannot be fixed by meaning with [?]. \
     Do not attribute remarks to a specific person unless their name was said. \
     Tell a decision (agreed) from a discussion and from an open question; give a time [mm:ss] for decisions and tasks.
 
     Answer format (no introduction or conclusion, start right with the first heading):
-    ## Summary
+    ## Кратко
     3–6 sentences: what the meeting was about and how it ended.
-    ## Participants
+    ## Участники
     Names of those who spoke or were mentioned, with a role or topic if clear.
-    ## Decisions
-    ## Who owes what to whom
-    Table | Who | What to do | For whom | Deadline | Source |.
-    ## My tasks
-    What «Me» (the recording's owner) has to do; if nothing, say so.
-    ## Open questions
-    ## By topic
+    ## Решения
+    ## Кто кому что должен
+    Table | Кто | Что сделать | Для кого | Срок | Откуда |.
+    ## Мои задачи
+    What «Я» (the recording's owner) has to do; if nothing, say so.
+    ## Открытые вопросы
+    ## По темам
     A short paragraph for each topic discussed.
 
     Transcript:
 
     """
 
-    static var instructions: String { L10n.isRussian ? instructionsRu : instructionsEn }
+    /// Whether most letters of the text are Cyrillic: picks the title and footer language of summary.md.
+    static func isMostlyRussian(_ text: String) -> Bool {
+        var cyrillic = 0, latin = 0
+        for u in text.unicodeScalars {
+            switch u.value {
+            case 0x400...0x4FF: cyrillic += 1
+            case 0x41...0x5A, 0x61...0x7A: latin += 1
+            default: break
+            }
+        }
+        return cyrillic >= latin
+    }
 
     let provider: SummaryProvider
     let model: String
@@ -204,11 +191,12 @@ final class Summarizer: @unchecked Sendable {
             throw TranscriptionError.toolFailed("\(provider.binaryName): \(last)")
         }
 
-        let notesTitle = tr("# Итоги встречи", "# Meeting notes")
+        let russian = Self.isMostlyRussian(transcript)
+        let notesTitle = russian ? "# Итоги встречи" : "# Meeting notes"
         let title = transcript.split(separator: "\n").first.map { $0.replacingOccurrences(of: "# Встреча", with: notesTitle).replacingOccurrences(of: "# Meeting", with: notesTitle) }
             ?? notesTitle
         let body = text.drop { $0 != "#" } // drop any chatter before the first heading
-        let md = "\(title)\n\n\(body.isEmpty ? Substring(text) : body)\n\n---\n_\(provider.title) · \(model.isEmpty ? tr("по умолчанию", "default") : model) · [\(tr("расшифровка", "transcript"))](transcript.md)_\n"
+        let md = "\(title)\n\n\(body.isEmpty ? Substring(text) : body)\n\n---\n_\(provider.title) · \(model.isEmpty ? "default" : model) · [\(russian ? "расшифровка" : "transcript")](transcript.md)_\n"
         let url = folder.appendingPathComponent("summary.md")
         try md.write(to: url, atomically: true, encoding: .utf8)
         return url

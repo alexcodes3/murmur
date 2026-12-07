@@ -12,7 +12,7 @@
 - 🛟 **Resilient.** Recording continues through device changes and capture failures, and Murmur recovers when the mic engine gets stuck in Core Audio.
 - 🌙 **Sleep.** Closing the lid ends any menu bar recording.
 
-> The UI is in English and Russian: Settings → "App language" chooses one; by default Murmur follows your macOS language order (System Settings → General → Language & Region) and falls back to English. Meeting notes are written in the same language. Transcripts use the same language for their header and speaker labels (**Me** / **Others** or **Я** / **Собеседники**).
+> The UI is in English and Russian: Settings → "App language" chooses one; by default Murmur follows your macOS language order (System Settings → General → Language & Region) and falls back to English. Meeting notes follow the language spoken in the meeting instead: Russian meetings get Russian notes, and any other language gets notes in that language followed by a Russian version. Transcripts use the same language for their header and speaker labels (**Me** / **Others** or **Я** / **Собеседники**).
 
 ## How it works
 
