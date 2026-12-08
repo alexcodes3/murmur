@@ -2,6 +2,11 @@ import AVFoundation
 import XCTest
 @testable import murmur
 
+private let me = TranscriptionPipeline.meLabel
+private let others = TranscriptionPipeline.othersLabel
+private let pauseWord = tr("Пауза", "Paused")
+private let pauseLine = tr("Пауза: не записывалось._", "Paused: nothing recorded._")
+
 final class SpeechDetectorTests: XCTestCase {
     private let rate = 16_000.0
 
@@ -58,19 +63,19 @@ final class TranscriptTests: XCTestCase {
 
     func testEchoOfRemoteSpeechIsRemovedFromMic() {
         let segments = [
-            seg("Собеседники", 1, 5, "Давайте обсудим план релиза на следующую неделю."),
-            seg("Я", 1.2, 5.1, "Давайте обсудим план релиза на следующую неделю"),
-            seg("Я", 7, 9, "Я подготовлю презентацию к пятнице."),
+            seg(others, 1, 5, "Давайте обсудим план релиза на следующую неделю."),
+            seg(me, 1.2, 5.1, "Давайте обсудим план релиза на следующую неделю"),
+            seg(me, 7, 9, "Я подготовлю презентацию к пятнице."),
         ]
         let result = TranscriptionPipeline.removeEcho(segments)
-        XCTAssertEqual(result.map(\.speaker), ["Собеседники", "Я"])
+        XCTAssertEqual(result.map(\.speaker), [others, me])
         XCTAssertEqual(result.last?.text, "Я подготовлю презентацию к пятнице.")
     }
 
     func testSameWordsAtDifferentTimeAreKept() {
         let segments = [
-            seg("Собеседники", 1, 3, "Согласен, давайте так и сделаем."),
-            seg("Я", 20, 22, "Согласен, давайте так и сделаем."),
+            seg(others, 1, 3, "Согласен, давайте так и сделаем."),
+            seg(me, 20, 22, "Согласен, давайте так и сделаем."),
         ]
         XCTAssertEqual(TranscriptionPipeline.removeEcho(segments).count, 2)
     }
@@ -81,15 +86,15 @@ final class TranscriptTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
 
         let md = TranscriptionPipeline.markdown([
-            seg("Я", 0, 2, "Привет."),
-            seg("Я", 3, 5, "Начнём?"),
-            seg("Собеседники", 6, 8, "Да."),
-            seg("Я", 3700, 3702, "Пока."),
+            seg(me, 0, 2, "Привет."),
+            seg(me, 3, 5, "Начнём?"),
+            seg(others, 6, 8, "Да."),
+            seg(me, 3700, 3702, "Пока."),
         ], folder: folder)
 
-        XCTAssertTrue(md.contains("**[00:00:00] Я:** Привет. Начнём?"))
-        XCTAssertTrue(md.contains("**[00:00:06] Собеседники:** Да."))
-        XCTAssertTrue(md.contains("**[01:01:40] Я:** Пока."))
+        XCTAssertTrue(md.contains("**[00:00:00] \(me):** Привет. Начнём?"))
+        XCTAssertTrue(md.contains("**[00:00:06] \(others):** Да."))
+        XCTAssertTrue(md.contains("**[01:01:40] \(me):** Пока."))
     }
 
     func testMarkdownMarksPauses() throws {
@@ -98,9 +103,9 @@ final class TranscriptTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let meta: [String: Any] = ["apps": ["manual"], "pauses": [["start": 10, "end": 70], ["start": 200]]]
         try JSONSerialization.data(withJSONObject: meta).write(to: folder.appendingPathComponent("meta.json"))
-        let md = TranscriptionPipeline.markdown([seg("Я", 0, 5, "До."), seg("Я", 80, 85, "После.")], folder: folder)
-        let before = md.range(of: "До.")!, pause = md.range(of: "_[00:00:10–00:01:10] Пауза: не записывалось._")!
-        let after = md.range(of: "После.")!, open = md.range(of: "_[00:03:20] Пауза")!
+        let md = TranscriptionPipeline.markdown([seg(me, 0, 5, "До."), seg(me, 80, 85, "После.")], folder: folder)
+        let before = md.range(of: "До.")!, pause = md.range(of: "_[00:00:10–00:01:10] " + pauseLine)!
+        let after = md.range(of: "После.")!, open = md.range(of: "_[00:03:20] " + pauseWord)!
         XCTAssertTrue(before.lowerBound < pause.lowerBound && pause.lowerBound < after.lowerBound && after.lowerBound < open.lowerBound)
     }
 
@@ -114,6 +119,24 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(String(decoding: data[8..<12], as: UTF8.self), "WAVE")
         let samples = data[44...].withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
         XCTAssertEqual(samples, [0, 32767, -32767, 32767]) // clipped
+    }
+
+    func testCompactedAudioMapsBackToOriginalTime() {
+        let source = [Float](repeating: 0.1, count: 100)
+        let compact = TranscriptionPipeline.CompactedAudio(source, ranges: [10..<20, 50..<60], gap: 5)
+        XCTAssertEqual(compact.samples.count, 30)
+        // sampleRate 10: compact t=0.5 -> original 15; t=1.6 (2nd chunk +1) -> original 51
+        XCTAssertEqual(compact.originalTime(0.5, sampleRate: 10), 1.5, accuracy: 1e-9)
+        XCTAssertEqual(compact.originalTime(1.6, sampleRate: 10), 5.1, accuracy: 1e-9)
+        // inside the gap: clamped to the end of the first chunk
+        XCTAssertEqual(compact.originalTime(1.2, sampleRate: 10), 2.0, accuracy: 1e-9)
+    }
+
+    func testHallucinationFilter() {
+        XCTAssertTrue(TranscriptionPipeline.isHallucination("Продолжение следует..."))
+        XCTAssertTrue(TranscriptionPipeline.isHallucination("Субтитры сделал DimaTorzok"))
+        XCTAssertTrue(TranscriptionPipeline.isHallucination("[BLANK_AUDIO]"))
+        XCTAssertFalse(TranscriptionPipeline.isHallucination("Давай обсудим субботний релиз"))
     }
 }
 
@@ -159,6 +182,7 @@ final class AutoStopTrackerTests: XCTestCase {
         XCTAssertFalse(tracker.armed)
         XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 500, delay: 60, armAfter: 3))
         XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0 + 600, delay: 60, armAfter: 3))
+        XCTAssertFalse(tracker.armed, "the earlier grab doesn't count towards this hold")
         XCTAssertFalse(tracker.shouldStop(micBusy: true, now: t0 + 603, delay: 60, armAfter: 3))
         XCTAssertTrue(tracker.armed)
         XCTAssertFalse(tracker.shouldStop(micBusy: false, now: t0 + 1000, delay: 60, armAfter: 3))
@@ -315,11 +339,11 @@ final class PauseAndSpeechDetectorTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["apps": ["manual"], "pauses": [["start": 10.9, "end": 11.8]]])
             .write(to: folder.appendingPathComponent("meta.json"))
         let md = TranscriptionPipeline.markdown([
-            TranscriptSegment(speaker: "Я", start: 5, end: 10.8, text: "До."),
-            TranscriptSegment(speaker: "Я", start: 12, end: 15, text: "После."),
+            TranscriptSegment(speaker: me, start: 5, end: 10.8, text: "До."),
+            TranscriptSegment(speaker: me, start: 12, end: 15, text: "После."),
         ], folder: folder)
-        XCTAssertTrue(md.range(of: "До.")!.lowerBound < md.range(of: "Пауза")!.lowerBound)
-        XCTAssertTrue(md.range(of: "Пауза")!.lowerBound < md.range(of: "После.")!.lowerBound)
+        XCTAssertTrue(md.range(of: "До.")!.lowerBound < md.range(of: pauseWord)!.lowerBound)
+        XCTAssertTrue(md.range(of: pauseWord)!.lowerBound < md.range(of: "После.")!.lowerBound)
     }
 }
 
@@ -435,14 +459,59 @@ final class ReviewRegressionTests: XCTestCase {
     }
 }
 
-final class AudioProcessesTests: XCTestCase {
-    func testBundleIDResolution() {
-        let claude = "/Users/me/.local/share/claude/versions/2.1.309"
-        XCTAssertEqual(AudioProcesses.bundleID(reported: nil, path: claude), "com.anthropic.claude-code")
-        XCTAssertEqual(AudioProcesses.bundleID(reported: "2.1.309", path: claude), "com.anthropic.claude-code")
-        XCTAssertEqual(AudioProcesses.bundleID(reported: "us.zoom.xos", path: "/Applications/zoom.us"), "us.zoom.xos")
-        XCTAssertEqual(AudioProcesses.bundleID(reported: "", path: "/opt/homebrew/bin/rec"), "rec")
-        XCTAssertNil(AudioProcesses.bundleID(reported: nil, path: nil))
+final class WhisperPauseTests: XCTestCase {
+    func testSplitByPauses() {
+        let rate = Int(TranscriptionPipeline.sampleRate)
+        let ranges = [0..<(2 * rate), (3 * rate)..<(5 * rate), (70 * rate)..<(75 * rate)]
+        XCTAssertEqual(TranscriptionPipeline.splitByPauses(ranges, []), [ranges])
+        XCTAssertEqual(TranscriptionPipeline.splitByPauses(ranges, [(8, 68)]), [Array(ranges[0...1]), [ranges[2]]])
+        XCTAssertEqual(TranscriptionPipeline.splitByPauses(ranges, [(80, .infinity)]), [ranges])
+        XCTAssertTrue(TranscriptionPipeline.splitByPauses([], [(8, 68)]).isEmpty)
+    }
+
+    /// Speech on both sides of a pause goes to whisper-cli separately, so its times can't slip across the pause.
+    func testSpeechAfterAPauseKeepsItsPlace() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("murmur-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try JSONSerialization.data(withJSONObject: ["apps": ["manual"], "pauses": [["start": 8, "end": 68]]])
+            .write(to: folder.appendingPathComponent("meta.json"))
+
+        let f = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: 48_000 * 75)!
+        b.frameLength = b.frameCapacity
+        let d = b.floatChannelData![0]
+        for i in 0..<Int(b.frameLength) {
+            let t = Double(i) / 48_000
+            d[i] = t < 5 || t >= 70 ? 0.3 * sin(Float(i) * 0.03) : 0
+        }
+        let start = Date()
+        let w = try AudioFileWriter(url: folder.appendingPathComponent("mic.aac"), sampleRate: 48_000, channels: 1,
+                                    label: "test", startedAt: start)
+        w.write(b, arrivedAt: start + 75)
+        w.close()
+
+        // A stand-in for whisper-cli: every call returns one phrase that starts right at the beginning of its audio.
+        let cli = folder.appendingPathComponent("fake-whisper.sh")
+        try """
+        #!/bin/bash
+        while [ $# -gt 0 ]; do [ "$1" = -of ] && of="$2"; shift; done
+        echo '{"transcription":[{"text":"фраза","offsets":{"from":0,"to":4000}}]}' > "$of.json"
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+        let model = folder.appendingPathComponent("model.bin")
+        try Data().write(to: model)
+
+        _ = try TranscriptionPipeline(engine: .whisper(cli: cli.path, model: model.path, language: "ru")).run(folder: folder)
+        let segments = try JSONDecoder().decode([TranscriptSegment].self,
+                                                from: Data(contentsOf: folder.appendingPathComponent("transcript.json")))
+        XCTAssertEqual(segments.count, 2)
+        XCTAssertEqual(segments.first?.start ?? -1, 0, accuracy: 1)
+        XCTAssertEqual(segments.last?.start ?? -1, 70, accuracy: 1.5)
+        let md = try String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)
+        let lines = md.components(separatedBy: "\n").filter { $0.contains("фраза") || $0.contains(pauseWord) }
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(lines.count == 3 && lines[1].contains(pauseWord))
     }
 }
 
@@ -518,6 +587,7 @@ final class RestartHandoffTests: XCTestCase {
         let d = defaults()
         var h = RestartHandoff(writtenAt: 1000)
         h.transcribe = ["/r/a", "/r/b"]
+        h.summarize = ["/r/c"]
         h.pauseSince = 990
         h.manual = ManualResume(armed: true)
         h.suppressAuto = true
@@ -548,5 +618,74 @@ final class RestartHandoffTests: XCTestCase {
         XCTAssertFalse(RestartHandoff.mayRestart(after: [900, 950], now: 1000))
         XCTAssertTrue(RestartHandoff.mayRestart(after: [100, 950], now: 1000), "old restarts don't count")
         XCTAssertTrue(RestartHandoff.mayRestart(after: [5000, 950], now: 1000), "restarts from before a reboot don't count")
+    }
+}
+
+final class SkillInstallerTests: XCTestCase {
+    func testInstallUpdateAndRemove() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("skill-\(UUID().uuidString)")
+        let home = tmp.appendingPathComponent("home")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let source = tmp.appendingPathComponent("SKILL.md")
+        try "v1".write(to: source, atomically: true, encoding: .utf8)
+
+        let installer = SkillInstaller(source: source, home: home)
+        let codex = try XCTUnwrap(installer.availableTargets.first { $0.name == "Codex" })
+        XCTAssertFalse(installer.availableTargets.contains { $0.name == "Claude Code" })
+        XCTAssertEqual(installer.state(codex), .notInstalled)
+
+        try installer.install(codex)
+        XCTAssertEqual(installer.state(codex), .upToDate)
+        let installed = home.appendingPathComponent(".codex/skills/murmur-meeting-notes/SKILL.md")
+        XCTAssertEqual(try String(contentsOf: installed, encoding: .utf8), "v1")
+
+        try "v2".write(to: source, atomically: true, encoding: .utf8)
+        XCTAssertEqual(installer.state(codex), .outdated)
+        try installer.install(codex)
+        XCTAssertEqual(installer.state(codex), .upToDate)
+
+        try installer.uninstall(codex)
+        XCTAssertEqual(installer.state(codex), .notInstalled)
+    }
+}
+
+final class L10nTests: XCTestCase {
+    func testInAppChoiceOverridesSystem() {
+        let old = UserDefaults.standard.object(forKey: L10n.defaultsKey)
+        defer { UserDefaults.standard.set(old, forKey: L10n.defaultsKey) }
+        guard ProcessInfo.processInfo.environment["MURMUR_LANG"] == nil else { return }
+        UserDefaults.standard.set("ru", forKey: L10n.defaultsKey)
+        XCTAssertEqual(L10n.language, "ru")
+        UserDefaults.standard.set("en", forKey: L10n.defaultsKey)
+        XCTAssertEqual(L10n.language, "en")
+        UserDefaults.standard.set("system", forKey: L10n.defaultsKey)
+        XCTAssertEqual(L10n.language, L10n.resolve(Locale.preferredLanguages))
+    }
+
+    func testFollowsSystemPriorityAndFallsBackToEnglish() {
+        XCTAssertEqual(L10n.resolve(["ru-RU", "en-US"]), "ru")
+        XCTAssertEqual(L10n.resolve(["en-GB", "ru"]), "en")
+        XCTAssertEqual(L10n.resolve(["de-DE", "ru-RU"]), "ru")
+        XCTAssertEqual(L10n.resolve(["de-DE", "fr"]), "en")
+        XCTAssertEqual(L10n.resolve([]), "en")
+    }
+}
+
+final class SummaryLanguageTests: XCTestCase {
+    func testDetectsRussianVersusOtherLanguages() {
+        XCTAssertTrue(Summarizer.isMostlyRussian("# Встреча\n\n**Я** [00:01]: Привет, как дела? OK"))
+        XCTAssertFalse(Summarizer.isMostlyRussian("# Meeting\n\n**Me** [00:01]: Hello, how are you?"))
+    }
+}
+
+final class AudioProcessesTests: XCTestCase {
+    func testBundleIDResolution() {
+        let claude = "/Users/me/.local/share/claude/versions/2.1.309"
+        XCTAssertEqual(AudioProcesses.bundleID(reported: nil, path: claude), "com.anthropic.claude-code")
+        XCTAssertEqual(AudioProcesses.bundleID(reported: "2.1.309", path: claude), "com.anthropic.claude-code")
+        XCTAssertEqual(AudioProcesses.bundleID(reported: "us.zoom.xos", path: "/Applications/zoom.us"), "us.zoom.xos")
+        XCTAssertEqual(AudioProcesses.bundleID(reported: "", path: "/opt/homebrew/bin/rec"), "rec")
+        XCTAssertNil(AudioProcesses.bundleID(reported: nil, path: nil))
     }
 }

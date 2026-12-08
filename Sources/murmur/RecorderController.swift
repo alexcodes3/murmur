@@ -14,9 +14,8 @@ final class RecorderController: ObservableObject {
     var onChange: (() -> Void)?
     var onSaved: ((URL) -> Void)?
     /// The mic engine is stuck in Core Audio: this process can't use the mic reliably any more and must restart.
-    /// Called when no recording runs; `manual` — a manual recording was cut short because of it, and the next
-    /// instance should go on with it.
-    /// `continues`: a recording was cut for the restart, the next one goes on with it.
+    /// Called when no recording runs. `manual`: a manual recording was cut short because of it, and the next
+    /// instance should go on with it. `continues`: a recording was cut for the restart, the next one goes on with it.
     var onAudioStuck: ((_ manual: ManualResume?, _ continues: Bool) -> Void)?
     /// Can Murmur restart because of a stuck mic? `midRecording`: a recording would be cut for it (limited in a row).
     var mayRestartForStuckMic: ((_ midRecording: Bool) -> Bool)?

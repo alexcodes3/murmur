@@ -1,0 +1,2 @@
+"NSAudioCaptureUsageDescription" = "Murmur записывает звук собеседников во время встреч.";
+"NSMicrophoneUsageDescription" = "Murmur записывает ваш микрофон во время встреч.";

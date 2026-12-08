@@ -21,6 +21,9 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/Murmur.app/Contents/MacOS"
 cp .build/release/murmur "$STAGE/Murmur.app/Contents/MacOS/murmur"
 cp Resources/Info.plist "$STAGE/Murmur.app/Contents/Info.plist"
+mkdir -p "$STAGE/Murmur.app/Contents/Resources/skills"
+cp -R Resources/en.lproj Resources/ru.lproj "$STAGE/Murmur.app/Contents/Resources/"
+cp -R skills/murmur-meeting-notes "$STAGE/Murmur.app/Contents/Resources/skills/"
 codesign --force --sign "${SIGN_ID:--}" --identifier "$BUNDLE_ID" "$STAGE/Murmur.app"
 
 # Copy next to the old one first, so that replacing it is just a rename.
@@ -30,10 +33,10 @@ ditto "$STAGE/Murmur.app" "$APP.new"
 
 osascript -e "quit app id \"$BUNDLE_ID\"" 2>/dev/null || true
 for _ in $(seq 1 60); do  # closing a recording may take a while
-    pgrep -f "$APP/Contents/MacOS/murmur" >/dev/null || break
+    pgrep -f "^$APP/Contents/MacOS/murmur" >/dev/null || break
     sleep 1
 done
-if pgrep -f "$APP/Contents/MacOS/murmur" >/dev/null; then
+if pgrep -f "^$APP/Contents/MacOS/murmur" >/dev/null; then
     echo "Murmur is still running: quit it and run again. The installed version was not touched."
     rm -rf "$APP.new"
     exit 1

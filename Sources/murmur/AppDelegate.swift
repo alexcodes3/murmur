@@ -68,12 +68,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let handoff = RestartHandoff.take(from: .standard, now: hostNow()) {
             let fresh = handoff.isFresh(now: hostNow())
             var notes = ["\(handoff.transcribe.count) recording(s) to transcribe"]
+            if !handoff.summarize.isEmpty {
+                notes.append("\(handoff.summarize.count) to summarize" + (fresh ? "" : " (dropped: too late)"))
+            }
             if handoff.pauseSince != nil { notes.append("pause carried over") }
             if handoff.manual != nil && fresh { notes.append("manual recording goes on") }
             if handoff.suppressAuto { notes.append("this call stays unrecorded") }
             log("restarted because the mic got stuck: " + notes.joined(separator: ", "))
             stuckRestarts = handoff.restarts
             for path in handoff.transcribe { transcriber.enqueue(URL(fileURLWithPath: path)) }
+            // A summary sends the transcript to a cloud CLI: only right after the restart, not hours later.
+            if fresh {
+                for path in handoff.summarize { transcriber.enqueue(URL(fileURLWithPath: path), .summarize) }
+            }
             recorder.restoreAfterRestart(pauseSince: handoff.pauseSince, manual: fresh ? handoff.manual : nil,
                                          suppressAuto: handoff.suppressAuto, continues: handoff.continues && fresh)
         }
@@ -100,7 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         var handoff = RestartHandoff(writtenAt: now)
-        handoff.transcribe = transcriber.queuedFolders.map(\.path)
+        let queued = transcriber.queuedJobs
+        handoff.transcribe = queued.filter { $0.1 == .transcribe }.map { $0.0.path }
+        handoff.summarize = queued.filter { $0.1 == .summarize }.map { $0.0.path }
         handoff.pauseSince = recorder.pauseCarrySince
         handoff.manual = manual
         handoff.suppressAuto = recorder.autoSuppressed

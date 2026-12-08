@@ -27,12 +27,14 @@ struct ManualResume: Codable, Equatable {
 }
 
 /// What Murmur hands to its next instance when it restarts because the mic got stuck in Core Audio (kept in
-/// UserDefaults): recordings still to transcribe, a pause to carry over, a manual recording to go on with, and the
+/// UserDefaults): recordings still to transcribe or summarize, a pause to carry over, a manual recording to go on with, and the
 /// recent restarts, so that a Core Audio broken system-wide can't make it restart in a loop.
 struct RestartHandoff: Codable, Equatable {
     /// Host time (`hostNow`) when it was written: it keeps counting across a restart and starts over after a reboot.
     var writtenAt: TimeInterval
     var transcribe: [String] = []
+    /// Recordings waiting for a summary only (asked for from the menu).
+    var summarize: [String] = []
     /// `PauseCarry.since` of the stopped recording, if it ended during a pause.
     var pauseSince: TimeInterval?
     /// The stopped recording was a manual one cut short: the next instance goes on with it.

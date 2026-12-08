@@ -69,9 +69,26 @@ final class AppSettings: ObservableObject {
     @Published var minDuration: Double { didSet { defaults.set(minDuration, forKey: "minDuration") } }
     @Published var manualEndsWithCall: Bool { didSet { defaults.set(manualEndsWithCall, forKey: "manualEndsWithCall") } }
     @Published var ignoreList: String { didSet { defaults.set(ignoreList, forKey: "ignoreList") } }
+    /// Menu bar icon while recording: "mic", "dot" or "waveform".
+    @Published var recordingIcon: String { didSet { defaults.set(recordingIcon, forKey: "recordingIcon") } }
+    /// "yellow", "red", "orange", "green", "blue", "pink" or "system" (follows the menu bar's own tint).
+    @Published var recordingColor: String { didSet { defaults.set(recordingColor, forKey: "recordingColor") } }
+    @Published var showTimer: Bool { didSet { defaults.set(showTimer, forKey: "showTimer") } }
     @Published var playSounds: Bool { didSet { defaults.set(playSounds, forKey: "playSounds") } }
     @Published var autoTranscribe: Bool { didSet { defaults.set(autoTranscribe, forKey: "autoTranscribe") } }
     @Published var handyPath: String { didSet { defaults.set(handyPath, forKey: "handyPath") } }
+    /// "whisper" or "handy".
+    /// "system", "ru" or "en".
+    @Published var appLanguage: String { didSet { defaults.set(appLanguage, forKey: L10n.defaultsKey) } }
+    @Published var engine: String { didSet { defaults.set(engine, forKey: "engine") } }
+    @Published var whisperPath: String { didSet { defaults.set(whisperPath, forKey: "whisperPath") } }
+    @Published var whisperModel: String { didSet { defaults.set(whisperModel, forKey: "whisperModel") } }
+    @Published var autoSummarize: Bool { didSet { defaults.set(autoSummarize, forKey: "autoSummarize") } }
+    /// SummaryProvider raw value.
+    @Published var summaryProvider: String { didSet { defaults.set(summaryProvider, forKey: "summaryProvider") } }
+    @Published var summaryModel: String { didSet { defaults.set(summaryModel, forKey: "summaryModel") } }
+    /// Whisper language code ("ru", "en", …) or "auto".
+    @Published var language: String { didSet { defaults.set(language, forKey: "language") } }
     @Published var hotKey: HotKeyCombo? {
         didSet {
             if let hotKey, let data = try? JSONEncoder().encode(hotKey) {
@@ -94,8 +111,20 @@ final class AppSettings: ObservableObject {
             "manualEndsWithCall": false,
             "ignoreList": "com.pais.handy",
             "playSounds": true,
+            "recordingIcon": "mic",
+            "recordingColor": "yellow",
+            "showTimer": false,
             "autoTranscribe": true,
             "handyPath": "/Applications/Handy.app/Contents/MacOS/handy",
+            "engine": "whisper",
+            L10n.defaultsKey: "system",
+            "whisperPath": ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"]
+                .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/opt/homebrew/bin/whisper-cli",
+            "whisperModel": "~/Library/Application Support/Murmur/models/ggml-large-v3-turbo-q5_0.bin",
+            "language": "auto",
+            "autoSummarize": true,
+            "summaryProvider": SummaryProvider.copilot.rawValue,
+            "summaryModel": "claude-sonnet-5.5",
         ])
         outputPath = defaults.string(forKey: "outputPath")!
         autoRecord = defaults.bool(forKey: "autoRecord")
@@ -105,8 +134,19 @@ final class AppSettings: ObservableObject {
         manualEndsWithCall = defaults.bool(forKey: "manualEndsWithCall")
         ignoreList = defaults.string(forKey: "ignoreList")!
         playSounds = defaults.bool(forKey: "playSounds")
+        recordingIcon = defaults.string(forKey: "recordingIcon")!
+        recordingColor = defaults.string(forKey: "recordingColor")!
+        showTimer = defaults.bool(forKey: "showTimer")
         autoTranscribe = defaults.bool(forKey: "autoTranscribe")
         handyPath = defaults.string(forKey: "handyPath")!
+        appLanguage = defaults.string(forKey: L10n.defaultsKey)!
+        engine = defaults.string(forKey: "engine")!
+        whisperPath = defaults.string(forKey: "whisperPath")!
+        whisperModel = defaults.string(forKey: "whisperModel")!
+        language = defaults.string(forKey: "language")!
+        autoSummarize = defaults.bool(forKey: "autoSummarize")
+        summaryProvider = defaults.string(forKey: "summaryProvider")!
+        summaryModel = defaults.string(forKey: "summaryModel")!
         if let data = defaults.data(forKey: "hotKey") {
             hotKey = data.isEmpty ? nil : try? JSONDecoder().decode(HotKeyCombo.self, from: data)
         } else {
@@ -124,6 +164,16 @@ final class AppSettings: ObservableObject {
 
     var outputDir: URL {
         URL(fileURLWithPath: NSString(string: outputPath).expandingTildeInPath, isDirectory: true)
+    }
+
+    var transcriptionEngine: TranscriptionEngine {
+        engine == "handy"
+            ? .handy(path: handyPath)
+            : .whisper(cli: NSString(string: whisperPath).expandingTildeInPath, model: NSString(string: whisperModel).expandingTildeInPath, language: language)
+    }
+
+    func makeSummarizer() -> Summarizer {
+        Summarizer(provider: SummaryProvider(rawValue: summaryProvider) ?? .copilot, model: summaryModel)
     }
 
     var ignore: [String] {
