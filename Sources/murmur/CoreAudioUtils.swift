@@ -43,14 +43,16 @@ func readString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector
     return value.takeRetainedValue() as String
 }
 
-func readArray(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> [AudioObjectID] {
-    var addr = address(selector)
+func readArray(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+               scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) throws -> [AudioObjectID] {
+    var addr = address(selector, scope: scope)
     var size: UInt32 = 0
     try check(AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size), "size")
     let count = Int(size) / MemoryLayout<AudioObjectID>.size
     var ids = [AudioObjectID](repeating: 0, count: count)
     try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &ids), "array")
-    return ids
+    // The list may have shrunk between the two calls: keep only what was filled in.
+    return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
 }
 
 struct AudioProcessInfo {
@@ -76,8 +78,12 @@ enum AudioProcesses {
 
     /// Processes other than ourselves that currently capture audio input.
     static func inputUsers(ignoring ignored: [String]) -> [AudioProcessInfo] {
+        inputUsers(in: all(), ignoring: ignored)
+    }
+
+    static func inputUsers(in processes: [AudioProcessInfo], ignoring ignored: [String]) -> [AudioProcessInfo] {
         let me = getpid()
-        return all().filter { p in
+        return processes.filter { p in
             p.isRunningInput && p.pid != me && p.bundleID != ownBundleID && !ignored.contains(where: { p.bundleID.localizedCaseInsensitiveContains($0) })
         }
     }
@@ -97,6 +103,11 @@ enum AudioProcesses {
 
     static let ownBundleID = Bundle.main.bundleIdentifier ?? "com.dreamx.murmur"
 
+    /// For the log: the devices a process captures input from (empty if Core Audio doesn't say).
+    static func inputDevices(_ process: AudioProcessInfo) -> [AudioObjectID] {
+        (try? readArray(process.objectID, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput)) ?? []
+    }
+
     /// The reported bundle ID, else the executable's file name. The Claude Code CLI is
     /// installed as `…/claude/versions/<version>`, so it showed up under a name like "2.1.309"
     /// that changes with every version; report it under its real ID instead.
@@ -113,6 +124,23 @@ enum AudioProcesses {
 }
 
 enum AudioDevices {
+    /// For the log: a device's name, or its ID if it has none.
+    static func name(_ id: AudioObjectID) -> String {
+        readString(id, kAudioObjectPropertyName) ?? "device \(id)"
+    }
+
+    /// The current default input or output device (0 if none or unknown).
+    static func defaultID(input: Bool) -> AudioDeviceID {
+        let selector = input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice
+        return (try? readValue(AudioObjectID(kAudioObjectSystemObject), selector, default: AudioDeviceID(0))) ?? 0
+    }
+
+    /// For the log: the name of the current default input or output device.
+    static func defaultName(input: Bool) -> String {
+        let id = defaultID(input: input)
+        return id == kAudioObjectUnknown ? "none" : name(id)
+    }
+
     static func defaultOutputUID() throws -> String {
         let id: AudioDeviceID = try readValue(AudioObjectID(kAudioObjectSystemObject),
                                               kAudioHardwarePropertyDefaultSystemOutputDevice,

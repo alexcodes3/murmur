@@ -48,6 +48,12 @@ final class SystemAudioRecorder {
 
     private func attemptStart() {
         guard writer != nil, !isCapturing else { return }
+        // Timed for the log: this runs on the main thread, and a start has blocked it for 10 s.
+        let began = Date()
+        defer {
+            let took = Date().timeIntervalSince(began)
+            if took >= 1 { log("system audio: start attempt blocked for \(String(format: "%.1f", took)) s") }
+        }
         do {
             try startCapture()
             if failedAttempts > 0 { log("system audio: capture started after \(failedAttempts) failed attempt(s)") }
@@ -153,6 +159,12 @@ final class SystemAudioRecorder {
     }
 
     private func stopCapture() {
+        // Timed for the log: this runs on the main thread too, and Core Audio teardown can block.
+        let began = Date()
+        defer {
+            let took = Date().timeIntervalSince(began)
+            if took >= 1 { log("system audio: stopping capture blocked for \(String(format: "%.1f", took)) s") }
+        }
         if aggregateID != kAudioObjectUnknown {
             if let ioProcID {
                 AudioDeviceStop(aggregateID, ioProcID)
@@ -168,7 +180,7 @@ final class SystemAudioRecorder {
 
     private func restartCapture(reason: String) {
         guard writer != nil else { return }
-        log("system audio: \(reason), restarting capture")
+        log("system audio: \(reason), restarting capture (output: \(AudioDevices.defaultName(input: false)))")
         removeListeners(on: tapID)
         stopCapture()
         attemptStart()

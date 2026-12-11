@@ -207,16 +207,80 @@ final class RecorderController: ObservableObject {
         onChange?()
     }
 
+    /// Last logged "mic users" state: who captures input and from which devices.
+    private var loggedMicUsers: [String] = []
+
+    /// Logs who captures input from which device, also when only a device or a pid changed (an app moving to
+    /// the headset mic during a call). "mic users" are the apps that count as a call, as before; ignored apps
+    /// (dictation) and Murmur itself follow separately. Device names are looked up only when something changed.
+    private func logMicUsersIfChanged(everyone: [AudioProcessInfo], users: [AudioProcessInfo]) {
+        let me = getpid()
+        let counted = Set(users.map(\.pid))
+        let capturing = everyone.filter { $0.isRunningInput }
+        // A lingering old Murmur (after a stuck-mic restart) goes with Murmur, not with the ignored apps.
+        let isMurmur: (AudioProcessInfo) -> Bool = { $0.pid == me || $0.bundleID == AudioProcesses.ownBundleID }
+        let ignored = capturing.filter { !isMurmur($0) && !counted.contains($0.pid) }
+        let own = capturing.filter(isMurmur)
+        let groups: [[AudioProcessInfo]] = [users, ignored, own]
+        let devices: [[[UInt32]]] = groups.map { $0.map(AudioProcesses.inputDevices) }
+        var signature: [String] = []
+        for (group, ids) in zip(groups, devices) {
+            signature.append(zip(group, ids).map { "\($0.bundleID)[\($0.pid)] \($1)" }.joined(separator: ","))
+        }
+        guard signature != loggedMicUsers else { return }
+        loggedMicUsers = signature
+        func describe(_ group: [AudioProcessInfo], _ ids: [[UInt32]]) -> String {
+            let parts: [String] = zip(group, ids).map { process, deviceIDs in
+                let label = "\(process.bundleID)[\(process.pid)]"
+                if deviceIDs.isEmpty { return label }
+                let names: String = deviceIDs.map(AudioDevices.name).joined(separator: " + ")
+                return "\(label) → \(names)"
+            }
+            return parts.joined(separator: ", ")
+        }
+        let callApps: String = users.isEmpty ? "none" : describe(users, devices[0])
+        var line = "mic users: " + callApps
+        if !ignored.isEmpty { line += " | ignored: " + describe(ignored, devices[1]) }
+        let ownDevices: String = own.isEmpty ? "not capturing" : describe(own, devices[2])
+        line += " | Murmur: " + ownDevices
+        log(line)
+    }
+
+    /// Last logged default input / output device IDs.
+    private var loggedDefaults: [UInt32] = []
+    /// Host time of the last tick (main thread): a late tick means the main thread was blocked. Host time
+    /// stands still while the Mac sleeps, so a wake doesn't look like a block.
+    private var lastTickAt: TimeInterval?
+
+    /// Logs a default device switch when it happens, not only when a recorder reacts to it (that can be seconds
+    /// later), and logs when the main thread was blocked (ticks come every second).
+    private func logDefaultsAndLateTick(now: TimeInterval) {
+        if let last = lastTickAt, now - last > 2.5 {
+            log("tick late by \(String(format: "%.1f", now - last - 1)) s")
+        }
+        lastTickAt = now
+        let input = AudioDevices.defaultID(input: true)
+        let output = AudioDevices.defaultID(input: false)
+        guard [input, output] != loggedDefaults else { return }
+        loggedDefaults = [input, output]
+        let inName: String = input == 0 ? "none" : AudioDevices.name(input)
+        let outName: String = output == 0 ? "none" : AudioDevices.name(output)
+        log("default devices: input \(inName), output \(outName)")
+    }
+
     private func uniqueNames(_ users: [AudioProcessInfo]) -> [String] {
         Array(Set(users.map { displayName(for: $0) })).sorted()
     }
 
     private func tick() {
-        let users = AudioProcesses.inputUsers(ignoring: settings.ignore)
+        let tickStarted = hostNow()
+        logDefaultsAndLateTick(now: tickStarted)
+        let everyone = AudioProcesses.all()
+        let users = AudioProcesses.inputUsers(in: everyone, ignoring: settings.ignore)
         let names = uniqueNames(users)
-        if names != micUsers {
-            log("mic users: \(users.map { "\($0.bundleID)[\($0.pid)]" }.joined(separator: ", "))")
-        }
+        logMicUsersIfChanged(everyone: everyone, users: users)
+        let scanTook = hostNow() - tickStarted
+        if scanTook >= 1 { log("main thread: reading audio processes took \(String(format: "%.1f", scanTook)) s") }
         micUsers = names
         let now = Date()
         defer { onChange?() }

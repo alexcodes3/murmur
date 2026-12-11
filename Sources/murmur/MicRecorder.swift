@@ -69,7 +69,10 @@ final class MicRecorder {
             watchdog = nil
             retryWork?.cancel()
             retryWork = nil
+            let tearingDown = Date()
             teardownEngine()
+            let took = Date().timeIntervalSince(tearingDown)
+            if took >= 1 { log("mic: stopping the engine blocked for \(String(format: "%.1f", took)) s") }
             writer = nil
         }
         if !finished {
@@ -128,15 +131,17 @@ final class MicRecorder {
         guard writer != nil, !stopped.isSet else { return }
         retryWork?.cancel()
         retryWork = nil
+        let began = Date()
         do {
             try startEngine()
             retryCount = 0
         } catch {
+            let took = String(format: "%.1f", Date().timeIntervalSince(began))
             // Input often reports 0 Hz for a moment while Bluetooth routes switch; retry with backoff.
             teardownEngine()
             retryCount += 1
             let delay = min(Double(retryCount), 10)
-            log("mic start failed (\(error)), retrying in \(Int(delay))s")
+            log("mic start failed after \(took) s (\(error)), retrying in \(Int(delay))s")
             let work = DispatchWorkItem { [weak self] in
                 self?.retryWork = nil
                 self?.restart()
@@ -148,7 +153,14 @@ final class MicRecorder {
 
     private func startEngine() throws {
         dispatchPrecondition(condition: .onQueue(queue))
+        // Timed for the log: opening a Bluetooth mic has taken up to 30 s (headset profile switch).
+        let tearingDown = Date()
         teardownEngine()
+        let teardownTook = Date().timeIntervalSince(tearingDown)
+        if teardownTook >= 1 { log("mic: stopping the old engine blocked for \(String(format: "%.1f", teardownTook)) s") }
+        // No device reads here: this queue is timed by the stuck-mic check. Devices are logged by the controller.
+        log("mic: opening input")
+        let opening = Date()
         let engine = AVAudioEngine()
         self.engine = engine
         // queue: nil + async: the engine posts this from its internal queue, which must never wait for
@@ -163,6 +175,7 @@ final class MicRecorder {
         }
         let input = engine.inputNode
         let inFormat = input.outputFormat(forBus: 0)
+        let formatTook = Date().timeIntervalSince(opening)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0, let writer else {
             throw CoreAudioError.status("no input device", -1)
         }
@@ -175,7 +188,8 @@ final class MicRecorder {
         engine.prepare()
         try engine.start()
         stall.restarted(frames: writer.writtenFrames, now: Date())
-        log("mic input started: \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch")
+        let took = String(format: "opening took %.1f s, of which engine + input format %.1f s", Date().timeIntervalSince(opening), formatTook)
+        log("mic input started: \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch (\(took))")
     }
 }
 
