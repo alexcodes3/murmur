@@ -23,8 +23,11 @@ final class RecorderController: ObservableObject {
     private let settings: AppSettings
     private var activeSince: Date?
     private var autoStop: AutoStopTracker?
-    /// Set when the user manually stops an auto recording; prevents immediate restart until the mic is released.
-    private var suppressAuto = false
+    private var suppression = AutoSuppression()
+    private static let stoppedKey = "manuallyStoppedInputs"
+    private func saveSuppression() {
+        UserDefaults.standard.set(Array(suppression.blocked), forKey: Self.stoppedKey)
+    }
     private var timer: Timer?
     /// Between willSleep and didWake: auto recording must not start (apps may still hold the mic).
     private var sleeping = false
@@ -53,6 +56,9 @@ final class RecorderController: ObservableObject {
 
     init(settings: AppSettings) {
         self.settings = settings
+        if settings.independentAutoStart, let ids = UserDefaults.standard.stringArray(forKey: Self.stoppedKey) {
+            suppression.stop(Set(ids))
+        }
     }
 
     var isRecording: Bool { session != nil }
@@ -86,7 +92,9 @@ final class RecorderController: ObservableObject {
     func toggleManual(source: ToggleSource) {
         guard accepts(source, "recording", presses) else { return }
         if isRecording {
-            if !micUsers.isEmpty { suppressAuto = true }
+            let inputs = AudioProcesses.inputUsers(ignoring: settings.ignore)
+            suppression.stop(Set(inputs.map(\.inputKey)))
+            saveSuppression()
             log("recording stopped manually (\(source.name))")
             stop()
         } else {
@@ -146,7 +154,7 @@ final class RecorderController: ObservableObject {
     }
 
     /// The user stopped recording the current call by hand (handed to the next instance on a restart).
-    var autoSuppressed: Bool { suppressAuto }
+    var autoSuppressed: Bool { suppression.waitForSilence }
 
     /// Host time since which the last recording's pause is carried over (handed to the next instance on a restart).
     var pauseCarrySince: TimeInterval? { pauseCarry?.since }
@@ -155,7 +163,9 @@ final class RecorderController: ObservableObject {
     /// An auto recording starts again by itself while the call holds the mic.
     func restoreAfterRestart(pauseSince: TimeInterval?, manual: ManualResume?, suppressAuto: Bool, continues: Bool) {
         if let pauseSince { pauseCarry = PauseCarry(since: pauseSince) }
-        if suppressAuto { self.suppressAuto = true }
+        if suppressAuto && !suppression.waitForSilence {
+            suppression.stop(Set(AudioProcesses.inputUsers(ignoring: settings.ignore).map(\.inputKey)))
+        }
         if continues { keepNextUntil = hostNow() + 600 }
         guard let manual, !isRecording else { return }
         log("going on with the manual recording after the restart")
@@ -286,12 +296,15 @@ final class RecorderController: ObservableObject {
         defer { onChange?() }
 
         if users.isEmpty {
-            suppressAuto = false
             micHeldSince = nil
         } else if micHeldSince == nil {
             micHeldSince = now
         }
-        if let session { session.noteApps(micUsers) }
+        let previous = suppression.blocked
+        let eligible = suppression.update(Set(users.map(\.inputKey)), independent: settings.independentAutoStart)
+        if previous != suppression.blocked { saveSuppression() }
+        let autoApps = uniqueNames(users.filter { eligible.contains($0.inputKey) })
+        if let session { session.noteApps(mode == .auto ? autoApps : micUsers) }
 
         if let abandoned = abandonedMic {
             let waited = abandoned.micUnresponsiveFor(now: hostNow())
@@ -324,17 +337,17 @@ final class RecorderController: ObservableObject {
 
         if session != nil {
             activeSince = nil
-            if autoStop?.shouldStop(micBusy: !users.isEmpty, now: now, delay: settings.stopDelay,
+            if autoStop?.shouldStop(micBusy: mode == .auto ? !autoApps.isEmpty : !users.isEmpty, now: now, delay: settings.stopDelay,
                                     armAfter: Self.armDelay) == true {
-                log("call ended (mic free for \(Int(settings.stopDelay)) s), stopping recording")
+                log("call ended (no active call for \(Int(settings.stopDelay)) s), stopping recording")
                 stop(keepPause: true)
             }
-        } else if users.isEmpty || sleeping {
+        } else if autoApps.isEmpty || sleeping || !settings.autoRecord {
             activeSince = nil
-        } else if settings.autoRecord, !suppressAuto {
+        } else {
             if activeSince == nil { activeSince = now }
             if now.timeIntervalSince(activeSince!) >= settings.startDelay {
-                start(mode: .auto, apps: micUsers, armedAutoStop: true)
+                start(mode: .auto, apps: autoApps, armedAutoStop: true)
             }
         }
     }
@@ -399,5 +412,27 @@ struct AutoStopTracker {
         let since = freeSince ?? now
         freeSince = since
         return now.timeIntervalSince(since) >= delay
+    }
+}
+
+private extension AudioProcessInfo {
+    var inputKey: String { "\(bundleID)[\(pid)]" }
+}
+
+/// A stopped process becomes eligible again as soon as it releases the mic.
+struct AutoSuppression {
+    private(set) var blocked: Set<String> = []
+    private(set) var waitForSilence = false
+
+    mutating func stop(_ inputs: Set<String>) {
+        blocked = inputs
+        waitForSilence = !inputs.isEmpty
+    }
+
+    mutating func update(_ inputs: Set<String>, independent: Bool) -> Set<String> {
+        blocked.formIntersection(inputs)
+        if inputs.isEmpty { waitForSilence = false }
+        if independent { return inputs.subtracting(blocked) }
+        return waitForSilence ? [] : inputs
     }
 }

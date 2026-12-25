@@ -58,6 +58,10 @@ struct SettingsView: View {
 
             Section(tr("Автозапись встреч", "Auto-record meetings")) {
                 Toggle(tr("Записывать, когда приложение использует микрофон", "Record when an app uses the microphone"), isOn: $settings.autoRecord)
+                Toggle(tr("После ручной остановки записывать звонки в других приложениях", "After a manual stop, record calls in other apps"), isOn: $settings.independentAutoStart)
+                    .disabled(!settings.autoRecord)
+                Text(tr("Если первое приложение продолжает держать микрофон, запись начнётся и закончится вместе с новым звонком. В запись попадает весь системный звук.", "Even if the first app keeps the mic open, recording follows the new call. All system audio is captured."))
+                    .font(.caption).foregroundStyle(.secondary)
                 Stepper(value: $settings.startDelay, in: 0...60, step: 1) {
                     LabeledContent(tr("Начинать через", "Start after"), value: tr("\(Int(settings.startDelay)) с", "\(Int(settings.startDelay)) s"))
                 }

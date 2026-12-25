@@ -68,6 +68,7 @@ final class AppSettings: ObservableObject {
     @Published var stopDelay: Double { didSet { defaults.set(stopDelay, forKey: "stopDelay") } }
     @Published var minDuration: Double { didSet { defaults.set(minDuration, forKey: "minDuration") } }
     @Published var manualEndsWithCall: Bool { didSet { defaults.set(manualEndsWithCall, forKey: "manualEndsWithCall") } }
+    @Published var independentAutoStart: Bool { didSet { defaults.set(independentAutoStart, forKey: "independentAutoStart") } }
     @Published var ignoreList: String { didSet { defaults.set(ignoreList, forKey: "ignoreList") } }
     /// Menu bar icon while recording: "mic", "dot" or "waveform".
     @Published var recordingIcon: String { didSet { defaults.set(recordingIcon, forKey: "recordingIcon") } }
@@ -109,6 +110,7 @@ final class AppSettings: ObservableObject {
             "stopDelay": 15.0,
             "minDuration": 30.0,
             "manualEndsWithCall": false,
+            "independentAutoStart": false,
             "ignoreList": "com.pais.handy",
             "playSounds": true,
             "recordingIcon": "mic",
@@ -132,6 +134,7 @@ final class AppSettings: ObservableObject {
         stopDelay = defaults.double(forKey: "stopDelay")
         minDuration = defaults.double(forKey: "minDuration")
         manualEndsWithCall = defaults.bool(forKey: "manualEndsWithCall")
+        independentAutoStart = defaults.bool(forKey: "independentAutoStart")
         ignoreList = defaults.string(forKey: "ignoreList")!
         playSounds = defaults.bool(forKey: "playSounds")
         recordingIcon = defaults.string(forKey: "recordingIcon")!
