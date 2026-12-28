@@ -179,7 +179,14 @@ final class AppSettings: ObservableObject {
         Summarizer(provider: SummaryProvider(rawValue: summaryProvider) ?? .copilot, model: summaryModel)
     }
 
+    /// Bundle IDs from the settings field: separated by commas or, since the field wraps, by line breaks.
+    nonisolated static func parseIgnoreList(_ text: String) -> [String] {
+        text.split { $0 == "," || $0.isNewline }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     var ignore: [String] {
-        Self.builtinIgnore + ignoreList.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        Self.builtinIgnore + Self.parseIgnoreList(ignoreList)
     }
 }

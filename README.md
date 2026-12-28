@@ -3,7 +3,7 @@
 **Murmur** is a tiny macOS menu bar app that quietly records every meeting and turns it into a transcript, locally.
 
 - 🎙 **Auto-records meetings.** When any app starts using the microphone (Zoom, Google Meet, Telegram, Яндекс Телемост, SaluteJazz, …), Murmur starts recording. When the mic is released, it stops.
-- **Record new calls after a manual stop.** In Settings → Auto-record meetings, turn on “After a manual stop, record calls in other apps” if an app keeps the mic open. The next app can start and end a recording independently. Murmur still captures all system audio. This option is off by default.
+- **Record new calls after a manual stop.** In Settings → Auto-record, turn on “After a manual stop, record calls in other apps” if an app keeps the mic open. The next app can start and end a recording independently. Murmur still captures all system audio. This option is off by default.
 - 🎧 **Two clean tracks.** It records your microphone and the system audio (the other participants) separately via a Core Audio process tap. You don't need BlackHole or other virtual devices, and volume control keeps working.
 - 📝 **Local transcription** via [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`large-v3-turbo` on the Apple GPU), or optionally [Handy](https://github.com/cjpais/Handy). The transcript is labelled **Me** / **Others** (**Я** / **Собеседники** in Russian) with timestamps.
 - 🧠 **Meeting notes.** After transcription an LLM agent from your existing subscription ([GitHub Copilot CLI](https://github.com/github/copilot-cli), [Claude Code](https://www.anthropic.com/claude-code), Codex, pi, oh-my-pi or Qwen Code) writes `summary.md`: summary, participants, decisions, *who owes what to whom*, your own tasks and open questions.
@@ -76,7 +76,7 @@ Other commands: `make test`, `make uninstall`. Logs: `tail -f ~/Library/Logs/Mur
 
 ## Agent skill
 
-`skills/murmur-meeting-notes/SKILL.md` is a portable [Agent Skill](https://agentskills.io) with the same notes format as the built-in prompt. Settings → "Скилл для агентов" installs or updates it for the agents found on your Mac. You can also copy or symlink the folder into the skills directory of Claude Code, Copilot, Codex, Gemini CLI or Cursor. Agents without skills support (pi, omp, qwen) can read it as a plain Markdown prompt.
+`skills/murmur-meeting-notes/SKILL.md` is a portable [Agent Skill](https://agentskills.io) with the same notes format as the built-in prompt. Settings → Notes → "Agent skill" installs or updates it for the agents found on your Mac. You can also copy or symlink the folder into the skills directory of Claude Code, Copilot, Codex, Gemini CLI or Cursor. Agents without skills support (pi, omp, qwen) can read it as a plain Markdown prompt.
 
 ## Menu bar
 
